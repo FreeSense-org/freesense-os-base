@@ -22,11 +22,21 @@ echo "build/repo: cataloguing every package"
 "$pkg" repo -q "$repo"
 echo "build/repo: resolving the installer's list: $*"
 into resolve "$repo" update -f
-into resolve "$repo" install -F -y -r FreeSense "$@"
+# pkg keeps no cached copy of what a file:// repository holds, so the files are taken from the repository by what the
+# resolution lists. A dry run exits non-zero when there is something to do.
+into resolve "$repo" install -n -r FreeSense "$@" > "$scratch/resolve.log" 2>&1 || true
+awk '/to be INSTALLED:/ { list = 1; next } list && /^	/ { sub(/:$/, "", $1); print $1, $2; next } { list = 0 }' 	"$scratch/resolve.log" > "$scratch/wanted"
+[ -s "$scratch/wanted" ] || { tail -30 "$scratch/resolve.log"; echo "ERROR: the installer's package list does not resolve" >&2; exit 1; }
+for file in "$repo"/All/*.pkg; do
+	printf '%s %s
+' "$("$pkg" query -F "$file" '%n %v')" "$file"
+done > "$scratch/have"
 mkdir -p "$media/All"
-find "$scratch/resolve/root/var/cache/pkg" -type f -name '*.pkg' | while read -r file; do
-	cp "$file" "$media/All/$("$pkg" query -F "$file" '%n-%v').pkg"
-done
+while read -r name version; do
+	file=$(awk -v n="$name" -v v="$version" '$1 == n && $2 == v { print $3; exit }' "$scratch/have")
+	[ -n "$file" ] || { echo "ERROR: no package file for $name $version" >&2; exit 1; }
+	cp "$file" "$media/All/$name-$version.pkg"
+done < "$scratch/wanted"
 "$pkg" repo -q "$media"
 
 echo "build/repo: checking that the medium alone satisfies the list"

@@ -55,6 +55,7 @@ echo "build/iso: making it the medium"
 # shellcheck disable=SC2016 # PHP, not shell
 chroot "$root" /usr/local/bin/php -r 'require "/usr/local/FreeSense/autoload.php"; foreach (\FreeSense\Installer\InstallerMedia::files($argv[1], (string)file_get_contents("/etc/ttys")) as $path => $content) { if (file_put_contents($path, $content) !== strlen($content)) { fwrite(STDERR, "ERROR: cannot write $path\n"); exit(1); } }' "$label"
 umount "$root/dev"
+mkdir -p "$root/var/cache/pkg"
 chflags -R noschg "$root/var/cache/pkg" "$root/tmp"
 rm -rf "$root/var/cache/pkg" "$root/var/db/pkg/repos" "$root/tmp"
 mkdir -p "$root/var/cache/pkg" "$root/tmp" "$root/cf" "$root/media/repo" "$root/mnt"
