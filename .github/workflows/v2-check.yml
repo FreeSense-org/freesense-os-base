@@ -105,5 +105,6 @@ jobs:
       - name: FreeSense 2.0 checks
         working-directory: ws
         env:
-          FREESENSE_CHECK_JOBS: '4'
+          # Browser tests time out when four share the hosted runner's four processors.
+          FREESENSE_CHECK_JOBS: '2'
         run: python3 -B tools/check.py
