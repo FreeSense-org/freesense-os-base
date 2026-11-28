@@ -1,11 +1,12 @@
 """Lay the single 2.0 tree out as one staging checkout per repository, ready for review before any push.
 
-usage: python tools/export_repos.py [--clones DIR] [--out DIR] [--repo NAME ...] [--from-github | --offline]
+usage: python tools/export_repos.py [--clones DIR] [--out DIR] [--repo NAME ...] [--from-github | --offline | --update [--message TEXT]]
 
 For every repository: a fresh local clone of the checkout in --clones, branch `2.0` from its origin/main, and one
 commit with the committed content (HEAD) of this tree. Product repositories get their tree replaced; the website
 repositories keep their content, lose main's workflows and gain the 2.0 modules in v2/. Nothing is pushed: the
-push address of every staging clone is disabled. --from-github bases the branch on the current
+push address of every staging clone is disabled. --update is for every export after the first push: the commit
+goes on top of the 2.0 branch as GitHub has it (a fast-forward), and an unchanged repository gets none. --from-github bases the branch on the current
 main of GitHub (read only, into the staging clone) instead of the checkout's possibly older origin/main. A staging checkout made by this script is replaced on the next run.
 """
 # Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
@@ -30,6 +31,7 @@ MARKER = "freesense-2.0-export"
 EXCLUDED = {"tools/rename13.py"}
 # The planning notes are local work logs (lab details, open defects) and are not published.
 EXCLUDED_FOLDERS = ("planning/",)
+UPDATE_MESSAGE = "Build: update the FreeSense 2.0 tree"
 REPLACE_MESSAGE = "Build: start the FreeSense 2.0 tree\n\nRelease-Note: skip\n"
 OVERLAY_MESSAGE = "Build: add the FreeSense 2.0 checks and modules\n\nRelease-Note: skip\n"
 
@@ -106,7 +108,8 @@ def writable(function, path, _):
     function(path)
 
 
-def export(repository: str, files: dict, clones: Path, out: Path, offline: bool, from_github: bool) -> dict:
+def export(repository: str, files: dict, clones: Path, out: Path, offline: bool, from_github: bool,
+           update: str | None = None) -> dict:
     source, destination = clones / repository, out / repository
     if not (source / ".git").exists():
         raise ValueError(f"no checkout of {repository} in {clones}")
@@ -122,13 +125,18 @@ def export(repository: str, files: dict, clones: Path, out: Path, offline: bool,
                        ("user.email", "dev@freesense.org")):
         git(destination, "config", key, value)
     # The base is the active checkout's view of GitHub's main, not its local branch.
-    git(destination, "fetch", "-q", url if from_github else str(source),
-        "refs/heads/main" if from_github else "refs/remotes/origin/main")
+    if update:
+        git(destination, "fetch", "-q", url, f"refs/heads/{BRANCH}")
+    else:
+        git(destination, "fetch", "-q", url if from_github else str(source),
+            "refs/heads/main" if from_github else "refs/remotes/origin/main")
     base = git(destination, "rev-parse", "FETCH_HEAD")
     git(destination, "remote", "set-url", "origin", url)
     git(destination, "remote", "set-url", "--push", "origin", "disabled-until-the-owner-approves")
     behind = "not checked"
-    if not offline:
+    if update:
+        behind = f"on top of GitHub's {BRANCH}"
+    elif not offline:
         remote = subprocess.run(["git", "ls-remote", url, "refs/heads/main"], capture_output=True, text=True, timeout=120)
         if remote.returncode == 0 and remote.stdout:
             behind = "current" if remote.stdout.split()[0] == base else "STALE: export again with --from-github"
@@ -137,7 +145,8 @@ def export(repository: str, files: dict, clones: Path, out: Path, offline: bool,
     wanted = dict(files)
     if repository in layout.SITES:
         message = OVERLAY_MESSAGE
-        kept = {path: entry for path, entry in existing.items() if not path.startswith(".github/")}
+        ours = (".github/", "v2/") if update else (".github/",)
+        kept = {path: entry for path, entry in existing.items() if not path.startswith(ours)}
         clash = sorted(set(kept) & set(wanted))
         if clash:
             raise ValueError(f"{repository}: the tree would overwrite {', '.join(clash[:10])}")
@@ -152,6 +161,14 @@ def export(repository: str, files: dict, clones: Path, out: Path, offline: bool,
     git(destination, "read-tree", "--empty")
     git(destination, "update-index", "--add", "-z", "--index-info", data=("\0".join(index) + "\0").encode("utf-8"))
     tree = git(destination, "write-tree")
+    if update:
+        message = f"{update}\n\nRelease-Note: skip\n"
+        if tree == git(destination, "rev-parse", f"{base}^{{tree}}"):
+            git(destination, "update-ref", f"refs/heads/{BRANCH}", base)
+            git(destination, "symbolic-ref", "HEAD", f"refs/heads/{BRANCH}")
+            git(destination, "reset", "-q", "--hard")
+            return {"base": base[:12], "commit": "none", "files": len(index), "added": 0, "removed": 0,
+                    "main": "unchanged", "url": url}
     commit = git(destination, "commit-tree", tree, "-p", base, "-F", "-", data=message.encode("utf-8"), env=IDENTITY)
     git(destination, "update-ref", f"refs/heads/{BRANCH}", commit)
     git(destination, "symbolic-ref", "HEAD", f"refs/heads/{BRANCH}")
@@ -169,6 +186,8 @@ def main() -> None:
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--offline", action="store_true", help="do not ask GitHub whether the base is current")
     group.add_argument("--from-github", action="store_true", help="base on main as GitHub has it now")
+    group.add_argument("--update", action="store_true", help="commit on top of GitHub's 2.0 branch")
+    parser.add_argument("--message", default=UPDATE_MESSAGE, help="subject of the --update commit (Area: what changed)")
     args = parser.parse_args()
     dirty = git(ROOT, "status", "--porcelain")
     if dirty:
@@ -177,7 +196,7 @@ def main() -> None:
     files = tree_files()
     for repository in args.repo or layout.LAYOUT:
         result = export(repository, files[repository], args.clones.resolve(), args.out.resolve(), args.offline,
-                        args.from_github)
+                        args.from_github, args.message if args.update else None)
         print(f"{repository}: " + " ".join(f"{key}={value}" for key, value in result.items() if key != "url"))
 
 

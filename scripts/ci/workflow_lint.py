@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""The rules every FreeSense 2.0 workflow follows: build only, GitHub-hosted runners, nothing published.
+"""The rules every FreeSense 2.0 workflow follows: build only, nothing published, GitHub-hosted runners.
 
 usage: workflow_lint.py [--dispatcher FILE ...] PATH...
 
 The one exception to "no secrets, no environment" is the `sign` job of v2-build.yml: environment signing-2.0 and the
 secret of the 2.0 test repository key, on the 2.0 branch only.
+
+The self-hosted runner also builds 1.x. Only the jobs base, packages and image of v2-build.yml may use it, and only
+when the workflow can be started by workflow_dispatch alone, each job is limited to a dispatch of the 2.0 branch,
+waits for its own hosted gate job (scripts/ci/runner.py gate), has a time limit and uses no sudo and no /tmp.
 
 PATH is a workflow file or a directory that is searched for .github/workflows/*.yml. --dispatcher names a file that
 may hold `actions: write` (the stub on main that only starts the 2.0 build). Text rules, no YAML library needed.
@@ -20,7 +24,7 @@ FORBIDDEN = (
     (r"\bsecrets\s*[.:\[]", "no secrets"),
     (r"\bid-token\b", "no OIDC token"),
     (r"^\s*environment\s*:", "no deployment environment"),
-    (r"self-hosted|build-runner", "GitHub-hosted runners only"),
+    (r"self-hosted|build-runner", "the self-hosted runner is only for the gated build jobs"),
     (r"\bpull_request_target\b", "pull_request_target runs fork code with write access"),
     (r"\bworkflow_run\b", "workflow_run chains privileged runs"),
     (r"\b(rclone|wrangler|fsbuild)\b", "publication tool"),
@@ -37,6 +41,11 @@ SIGNING_ENVIRONMENT = re.compile(r"^    environment: signing-2\.0\s*$")
 SIGNING_SECRET = re.compile(r"^          [A-Z0-9_]+: \$\{\{ secrets\.FREESENSE_2_PKG_SIGNING_KEY_B64 \}\}\s*$")
 SIGNING_CONDITION = "    if: github.ref == 'refs/heads/2.0' && github.event_name == 'workflow_dispatch'"
 SIGNING_ACTIONS = ("actions/checkout@", "actions/download-artifact@", "actions/upload-artifact@")
+# The only jobs that may use the self-hosted runner.
+RUNNER_JOBS = ("base", "packages", "image")
+RUNNER_LABELS = "    runs-on: [self-hosted, build-runner]"
+RUNNER_CONDITION = "    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'"
+RUNNER_ONLY_TRIGGER = ["workflow_dispatch"]
 IMAGES = re.compile(r"\.(iso|img|raw|qcow2|pkg)\b", re.IGNORECASE)
 OWN = re.compile(r"^(\./|FreeSense-org/freesense-os-base/\.github/workflows/[\w.-]+@2\.0$)")
 UNTRUSTED = re.compile(r"\$\{\{[^}]*\b(inputs\.|github\.event\.|github\.head_ref|github\.ref_name)")
@@ -97,9 +106,67 @@ def signing_exception(lines: list[str]) -> tuple[set[int], list[str]]:
     return set(environment[:1] + secret[:1]), [f"{job.start + 1}: {problem}" for problem in problems]
 
 
-def lint(text: str, dispatcher: bool = False, signing: bool = False) -> list[str]:
+def triggers(lines: list[str]) -> list[str]:
+    """The event names under the top-level `on:`."""
+    for number, line in enumerate(lines):
+        header = re.match(r"^on\s*:(.*)$", line)
+        if not header:
+            continue
+        if header[1].strip():
+            return re.findall(r"[a-z_]+", header[1])
+        names = []
+        for following in lines[number + 1:]:
+            if following.strip() and not following.startswith(" "):
+                break
+            if found := re.match(r"^  ([a-z_]+)\s*:", following):
+                names.append(found[1])
+        return names
+    return []
+
+
+def runner_exception(lines: list[str]) -> tuple[set[int], list[str]]:
+    """The `runs-on` lines that may name the self-hosted runner, and what is wrong with their jobs."""
+    allowed, problems = set(), []
+    for name in RUNNER_JOBS:
+        job = job_range(lines, name)
+        body = [lines[number].rstrip() for number in job]
+        labels = [number for number in job if lines[number].rstrip() == RUNNER_LABELS]
+        if not labels:
+            continue
+        wrong = []
+        if triggers(lines) != RUNNER_ONLY_TRIGGER:
+            wrong.append("a workflow with a self-hosted job is started by workflow_dispatch only")
+        if not any(line == RUNNER_CONDITION or line.startswith(RUNNER_CONDITION + " && ") for line in body):
+            wrong.append("it runs only for a dispatch of the 2.0 branch")
+        if any("||" in line or "always()" in line for line in body if line.startswith("    if:")):
+            wrong.append("its condition may not be widened")
+        needs = next((line for line in body if line.startswith("    needs:")), "")
+        if f"gate-{name}" not in re.findall(r"[\w-]+", needs):
+            wrong.append(f"it waits for the job gate-{name}")
+        gate = [lines[number] for number in job_range(lines, f"gate-{name}")]
+        if (not any(re.match(r"^    runs-on: ubuntu-[\w.]+\s*$", line) for line in gate)
+                or not any(re.search(r"scripts/ci/runner\.py gate\s*$", line) for line in gate)
+                or any("continue-on-error" in line for line in gate)):
+            wrong.append(f"gate-{name} is a GitHub-hosted job that runs scripts/ci/runner.py gate and may fail")
+        if not any(re.match(r"^    timeout-minutes: \d+\s*$", line) for line in body):
+            wrong.append("it has a time limit")
+        if any(re.search(r"\bsudo\b", line) for line in body):
+            wrong.append("it uses no sudo")
+        if any(re.search(r"(?<![\w}.])/tmp\b", line) for line in body):
+            wrong.append("it keeps nothing in /tmp, which is memory on that host")
+        if not any("scripts/ci/runner.py clean" in line for line in body):
+            wrong.append("it cleans up its virtual machine")
+        problems += [f"{job.start + 1}: job {name}: {problem}" for problem in wrong]
+        if not wrong:
+            allowed.update(labels)
+    return allowed, problems
+
+
+def lint(text: str, dispatcher: bool = False, build: bool = False) -> list[str]:
     lines = code_lines(text)
-    allowed_lines, found = signing_exception(lines) if signing else (set(), [])
+    allowed_lines, found = signing_exception(lines) if build else (set(), [])
+    runner_lines, problems = runner_exception(lines) if build else (set(), [])
+    allowed_lines, found = allowed_lines | runner_lines, found + problems
     for number, line in enumerate(lines, 1):
         for pattern, why in FORBIDDEN if number - 1 not in allowed_lines else ():
             if re.search(pattern, line, re.IGNORECASE):
@@ -108,7 +175,7 @@ def lint(text: str, dispatcher: bool = False, signing: bool = False) -> list[str
         if action and not OWN.match(action[1]) and not re.search(r"@[0-9a-f]{40}$", action[1]):
             found.append(f"{number}: action is not pinned to a commit: {action[1]}")
         runner = re.match(r"^\s*runs-on\s*:\s*(.*)$", line)
-        if runner and not re.fullmatch(r"ubuntu-[0-9a-z.]+", runner[1].strip()):
+        if runner and number - 1 not in runner_lines and not re.fullmatch(r"ubuntu-[0-9a-z.]+", runner[1].strip()):
             found.append(f"{number}: runs-on must name a GitHub-hosted ubuntu label")
     if not any(re.match(r"^permissions\s*:", line) for line in lines):
         found.append("1: set the workflow's permissions")

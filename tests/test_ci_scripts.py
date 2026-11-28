@@ -1,12 +1,15 @@
 """The 2.0 automation helpers: workflow rules, layout mapping, change list, stages. No network."""
 # Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
 
+from datetime import datetime, timezone
 from importlib.util import module_from_spec, spec_from_file_location
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 COMPONENT = Path(__file__).resolve().parents[1]
 CI = COMPONENT / "scripts/ci"
@@ -16,6 +19,7 @@ import change_list  # noqa: E402
 import commit_messages  # noqa: E402
 import driver_stages  # noqa: E402
 import pin_report  # noqa: E402
+import runner  # noqa: E402
 import workflow_lint  # noqa: E402
 
 spec = spec_from_file_location("assemble_workspace", COMPONENT / "scripts/assemble-workspace.py")
@@ -36,12 +40,12 @@ jobs:
 
 
 class WorkflowRules(unittest.TestCase):
-    def assertRefused(self, text: str, signing: bool = False):
-        self.assertTrue(workflow_lint.lint(text, signing=signing), text)
+    def assertRefused(self, text: str, build: bool = False):
+        self.assertTrue(workflow_lint.lint(text, build=build), text)
 
     def test_the_committed_workflows_pass(self):
         for path in sorted(WORKFLOWS.glob("*.yml")):
-            self.assertEqual([], workflow_lint.lint(path.read_text(encoding="utf-8"), signing=path.name == "v2-build.yml"), path.name)
+            self.assertEqual([], workflow_lint.lint(path.read_text(encoding="utf-8"), build=path.name == "v2-build.yml"), path.name)
 
     def test_publication_and_credentials_are_refused(self):
         self.assertEqual([], workflow_lint.lint(CLEAN))
@@ -67,11 +71,38 @@ class WorkflowRules(unittest.TestCase):
         self.assertRefused(build)
         for old, new in (("\n  sign:\n", "\n  other:\n"), ("FREESENSE_2_PKG_SIGNING_KEY_B64 }}", "OTHER }}"),
                          ("environment: signing-2.0", "environment: production"),
-                         ("github.ref == 'refs/heads/2.0' && github.event_name", "github.event_name"),
+                         ("if: github.ref == 'refs/heads/2.0' && github.event_name", "if: github.event_name"),
                          ("  workflow_dispatch:\n", "  pull_request:\n  workflow_dispatch:\n")):
             self.assertIn(old, build)
-            self.assertRefused(build.replace(old, new), signing=True)
-        self.assertRefused(build + "      - run: echo ${{ secrets.FREESENSE_2_PKG_SIGNING_KEY_B64 }}\n", signing=True)
+            self.assertRefused(build.replace(old, new), build=True)
+        self.assertRefused(build + "      - run: echo ${{ secrets.FREESENSE_2_PKG_SIGNING_KEY_B64 }}\n", build=True)
+
+    def test_the_self_hosted_runner_is_only_for_the_gated_build_jobs(self):
+        build = (WORKFLOWS / "v2-build.yml").read_text(encoding="utf-8")
+        self.assertEqual(3, build.count("runs-on: [self-hosted, build-runner]"))
+        self.assertEqual([], workflow_lint.lint(build, build=True))
+        for old, new in (
+                ("  workflow_dispatch:\n", "  push:\n  workflow_dispatch:\n"),
+                ("  workflow_dispatch:\n", "  schedule:\n  workflow_dispatch:\n"),
+                ("  workflow_dispatch:\n", "  pull_request:\n  workflow_dispatch:\n"),
+                ("needs: [check, gate-base]", "needs: [check]"),
+                ("needs: [check, sign, gate-image]", "needs: [check, sign]"),
+                ("scripts/ci/runner.py gate\n\n  base:", "scripts/ci/runner.py gate || true\n\n  base:"),
+                ("  gate-packages:\n", "  other:\n"),
+                ("    timeout-minutes: 240\n", ""),
+                ("      - name: Throw away the kept results\n", "      - run: sudo true\n      - name: Throw away the kept results\n"),
+                ("      - name: Throw away the kept results\n", "      - run: mkdir /tmp/x\n      - name: Throw away the kept results\n"),
+                ("runner.py clean", "runner.py other"),
+                ("  sign:\n    needs: [check, packages]\n    if: github.ref == 'refs/heads/2.0' && github.event_name == "
+                 "'workflow_dispatch'\n    runs-on: ubuntu-24.04\n",
+                 "  sign:\n    needs: [check, packages]\n    if: github.ref == 'refs/heads/2.0' && github.event_name == "
+                 "'workflow_dispatch'\n    runs-on: [self-hosted, build-runner]\n"),
+                ("  check:\n    if: github.ref == 'refs/heads/2.0'\n    runs-on: ubuntu-24.04\n",
+                 "  check:\n    if: github.ref == 'refs/heads/2.0'\n    runs-on: [self-hosted, build-runner]\n")):
+            self.assertIn(old, build)
+            self.assertRefused(build.replace(old, new), build=True)
+        # In any other file the runner is refused outright.
+        self.assertRefused(build)
 
     def test_the_dispatcher_may_only_start_runs(self):
         text = CLEAN.replace("contents: read", "contents: read\n  actions: write")
@@ -94,6 +125,121 @@ class Layout(unittest.TestCase):
         self.assertEqual(("freesense.org", "v2/lib/a.js"), assemble.to_repository("freesense.org/lib/a.js"))
         # A website repository's own pages stay out of the workspace.
         self.assertIsNone(assemble.to_workspace("freesense.org", "src/pages/index.astro"))
+
+
+def job(name: str, label: str = "ubuntu-24.04", status: str = "completed") -> dict:
+    return {"name": name, "labels": [label], "status": status}
+
+
+def run_of(workflow: str, *jobs: dict, status: str = "in_progress") -> dict:
+    return {"path": f".github/workflows/{workflow}", "status": status, "run_number": 1, "id": 1, "jobs": list(jobs)}
+
+
+def on_runner(status: str = "queued", workflow: str = "stable.yml") -> dict:
+    return run_of(workflow, job("system / multiarch / parts (full, 0) / build", "build-runner", status))
+
+
+class SharedRunner(unittest.TestCase):
+    def assertBlocks(self, expected: bool, run: dict, upcoming: bool = True):
+        self.assertEqual(expected, bool(runner.blocking([run], upcoming)), run)
+
+    def test_a_job_for_the_runner_blocks_whatever_its_workflow(self):
+        for workflow in ("development-multiarch.yml", "stable.yml", "release.yml", "pin.yml", "something-new.yml"):
+            for status in ("queued", "in_progress", "waiting"):
+                self.assertBlocks(True, on_runner(status, workflow))
+                self.assertBlocks(True, on_runner(status, workflow), upcoming=False)
+
+    def test_hosted_1x_workflows_never_block(self):
+        # Every job of these runs on GitHub's runners (the workflow files of main).
+        for workflow in ("pin.yml", "pin-mirrors.yml", "retention.yml", "stable-refresh.yml", "mirror.yml", "observe.yml",
+                         "ci.yml", "broker.yml", "testing.yml", "development-multiarch-publish.yml", "something-new.yml"):
+            for status in ("queued", "in_progress"):
+                run = run_of(workflow, job("evaluate", "ubuntu-24.04", status), job("arm", "ubuntu-24.04-arm", status))
+                self.assertBlocks(False, run)
+                self.assertBlocks(False, run_of(workflow, status=status))
+
+    def test_builds_not_yet_started_block_the_start_but_do_not_stop_a_build(self):
+        planning = run_of("development-multiarch.yml", job("readiness"), job("prepare", status="in_progress"))
+        between_parts = run_of("development-multiarch.yml",
+                               job("system_amd64 / multiarch / parts (full, 0) / build", "build-runner"))
+        awaiting_approval = run_of("stable.yml", job("approve", status="waiting"), status="waiting")
+        just_queued = run_of("release.yml", status="queued")
+        for run in (planning, between_parts, awaiting_approval, just_queued):
+            self.assertBlocks(True, run)
+            self.assertBlocks(False, run, upcoming=False)
+
+    def test_the_hosted_end_of_a_build_run_does_not_block(self):
+        built = job("system_amd64 / multiarch / parts (full, 0) / build", "build-runner")
+        for workflow, tail in (("development-multiarch.yml", "verify_pair"),
+                               ("development-multiarch.yml", "publish_images_amd64 / publish"),
+                               ("stable.yml", "queue-development"), ("release.yml", "publish-download")):
+            self.assertBlocks(False, run_of(workflow, built, job(tail, status="in_progress")))
+
+    def test_2_0_runs_and_finished_runs_are_ignored(self):
+        self.assertBlocks(False, on_runner("in_progress", "v2-build.yml"))
+        self.assertBlocks(False, run_of("stable.yml", status="completed"))
+
+    def test_the_jobs_of_every_unfinished_run_are_read(self):
+        def fetch(path: str) -> dict:
+            if "/jobs?" in path:
+                page = int(path.rsplit("=", 1)[1])
+                return {"jobs": [job("a")] * 100 if page == 1 else [job("b", "build-runner", "queued")]}
+            if "status=queued" in path:
+                return {"workflow_runs": [{"id": 7, "path": ".github/workflows/pin.yml", "status": "queued"},
+                                          {"id": 8, "path": ".github/workflows/v2-build.yml", "status": "queued"}]}
+            return {"workflow_runs": []}
+
+        runs = runner.read_runs(fetch)
+        self.assertEqual([7], [run["id"] for run in runs])
+        self.assertEqual(101, len(runs[0]["jobs"]))
+        self.assertBlocks(True, runs[0])
+
+    def test_the_gate_fails_closed_and_keeps_the_window(self):
+        night, day = datetime(2026, 12, 1, 21, tzinfo=timezone.utc), datetime(2026, 12, 1, 9, tzinfo=timezone.utc)
+
+        def broken():
+            raise OSError("down")
+
+        with unittest.mock.patch.dict(os.environ, {"IGNORE_WINDOW": "false"}):
+            self.assertEqual([], runner.gate(night, lambda: []))
+            self.assertTrue(runner.gate(day, lambda: []))
+            self.assertTrue(runner.gate(night, broken))
+            self.assertTrue(runner.gate(night, lambda: [on_runner()]))
+        with unittest.mock.patch.dict(os.environ, {"IGNORE_WINDOW": "true"}):
+            self.assertEqual([], runner.gate(day, lambda: []))
+            self.assertTrue(runner.gate(day, lambda: [on_runner()]))
+        self.assertEqual(datetime(2026, 12, 2, 6, tzinfo=timezone.utc), runner.deadline(night))
+
+    @unittest.skipIf(os.name == "nt", "process groups")
+    def test_a_running_build_is_stopped_for_1x_and_gets_no_token(self):
+        command = [sys.executable, "-c", "import os,sys,time; sys.exit(9) if 'GH_TOKEN' in os.environ else time.sleep(60)"]
+        with unittest.mock.patch.dict(os.environ, {"GH_TOKEN": "x", "IGNORE_WINDOW": "true"}):
+            self.assertEqual(runner.YIELDED, runner.watch(command, lambda: [on_runner()], poll=0.5))
+            self.assertEqual(3, runner.watch([sys.executable, "-c", "raise SystemExit(3)"], lambda: [], poll=0.1))
+
+    def test_kept_data_stays_inside_the_quota(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "freesense2"
+            for number in range(5):
+                folder = home / "results" / f"build{number}"
+                folder.mkdir(parents=True)
+                os.utime(folder, (number, number))
+            (home / "work/cache/distfiles").mkdir(parents=True)
+            (home / "disk").mkdir()
+            (home / "disk/work.qcow2").write_bytes(b"x")
+            sizes = lambda path: 100 if path == home and (home / "work/cache/distfiles").exists() else 1
+            removed = runner.hold_quota(home, quota=10, disk_limit=10, size=sizes)
+            self.assertEqual(["results/build1", "results/build0", "work/cache/distfiles"], removed)
+            self.assertTrue((home / "disk/work.qcow2").exists())
+            self.assertIn("disk/work.qcow2", runner.hold_quota(home, quota=10**9, disk_limit=0, size=lambda path: 1))
+
+    def test_only_machines_under_the_2_0_folder_are_seen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc, home = Path(tmp) / "proc", Path("/home/runner/freesense2")
+            for number, disk in ((10, f"{home}/work/vm/system.qcow2"), (11, "/home/runner/_work/_temp/other-build.x/w.qcow2")):
+                (proc / str(number)).mkdir(parents=True)
+                (proc / str(number) / "cmdline").write_bytes(f"qemu-system-x86_64\0-drive\0file={disk}\0".encode())
+            self.assertEqual([10], runner.virtual_machines(home, proc))
 
 
 class Changes(unittest.TestCase):

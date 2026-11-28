@@ -8,6 +8,8 @@ Contract between `.github/workflows/v2-build.yml` and the build driver.
   `build/lock.json` on a GitHub-hosted `ubuntu-24.04` runner with `/dev/kvm`, QEMU, OVMF, xorriso and zstd. It needs only
   the `build/` folder. It verifies with PUBLICKEY: `pkg update` exits 0 even when a signature is wrong (pkg 2.9.3), so
   the check is that every package is visible with that key and none with another.
+- The `sign` job is GitHub-hosted and the other heavy jobs run on the shared self-hosted runner: the private key never
+  reaches that host. The job takes the unsigned repository, and the pinned builder image, from the runner as artifacts.
 - The `iso` stage runs with `FREESENSE_REQUIRE_SIGNED=1` and refuses an unsigned repository.
 - The public key is `keys/freesense-2.0-pkg.pub`, kept byte for byte (`.gitattributes`). The installer and the installed
   system trust that file (`signature_type: "pubkey"`); an unsigned or differently signed repository is refused.
