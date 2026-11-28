@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+from urllib.parse import unquote
 
 SETID = 0o6000
 
@@ -44,10 +45,11 @@ def attributes(entry: dict) -> str:
 
 
 def plist(files: dict, directories: dict, config: list) -> str:
-    lines = [f"@dir({attributes(entry)}) {path}" for path, entry in directories.items()]
+    """The keys are paths as a pkg manifest writes them, percent-encoded (`%` is `%25`); a plist names the file itself."""
+    lines = [f"@dir({attributes(entry)}) {unquote(path)}" for path, entry in directories.items()]
     for path, entry in files.items():
         keyword = "@config" if path in config else "@"
-        lines.append(f"{keyword}({attributes(entry)}) {path}")
+        lines.append(f"{keyword}({attributes(entry)}) {unquote(path)}")
     return "\n".join(lines) + "\n"
 
 

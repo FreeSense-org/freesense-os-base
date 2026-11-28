@@ -68,6 +68,15 @@ class LockTests(unittest.TestCase):
         self.assertIn("installer", {who for _, who, *_ in wanted})
 
 
+class PlistTests(unittest.TestCase):
+    def test_manifest_paths_are_decoded_and_config_files_stay_marked(self):
+        files = {"/usr/share/i18n/csmapper/APPLE/ARABIC%25UCS.mps": {"perm": "0444"}, "/etc/a%25b": {"perm": "0644"}}
+        lines = repack.plist(files, {"/usr/share/x%25y": {"perm": "0755"}}, ["/etc/a%25b"]).splitlines()
+        self.assertEqual(lines, ["@dir(root,wheel,0755) /usr/share/x%y",
+                                 "@(root,wheel,0444) /usr/share/i18n/csmapper/APPLE/ARABIC%UCS.mps",
+                                 "@config(root,wheel,0644) /etc/a%b"])
+
+
 class NameTests(unittest.TestCase):
     def test_installer_list_and_makefile_words(self):
         self.assertEqual(["a", "b-c"], packages.installer_packages("const array DEFAULT_PACKAGES = ['a',\n 'b-c'];"))
