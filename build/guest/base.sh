@@ -52,8 +52,10 @@ module=$(find "$obj" -name ipsecmb.ko | head -1)
 
 say "kernel package $version"
 rm -rf "$obj$src"/*/kernelstage
-build stage-packages-kernel create-packages-kernel PKG_NAME_PREFIX=FreeBSD PKG_VERSION="$version" PKG_ABI_FILE=/usr/bin/uname \
-	REPODIR="$repo"
+# Two runs: with -j the packaging would start beside the staging, find no staged kernel and silently make nothing.
+for target in stage-packages-kernel create-packages-kernel; do
+	build "$target" PKG_NAME_PREFIX=FreeBSD PKG_VERSION="$version" PKG_ABI_FILE=/usr/bin/uname REPODIR="$repo"
+done
 
 # The host's headers and libraries are those of the official packages the programs go into.
 one() {
