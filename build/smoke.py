@@ -23,8 +23,11 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import vm  # noqa: E402
 
-MENU = r"Welcome to FreeSense"
-INSTALLED = r"freesense>|Enter an option|FreeSense[^\n]{0,60}console"
+# Text only the installer's own menu has: the boot loader menu says "Welcome to FreeSense" too, and under UEFI it
+# is on the serial console, so waiting for the welcome line passed before the installer had started.
+MENU = r"Rescue Shell: type exit"
+# The title of the console of an installed system.
+INSTALLED = r"Appliance overview"
 FAILURES = r"panic:|Fatal trap|mountroot>|Mounting from [^\n]* failed|Enter full pathname of shell"
 BOOTS = (("uefi-cd", True, "cd"), ("bios-cd", False, "cd"), ("uefi-usb", True, "usb"), ("bios-usb", False, "usb"))
 INSTALLS = (("uefi-zfs", True, "zfs"), ("bios-ufs", False, "ufs"), ("uefi-ufs", True, "ufs"), ("bios-zfs", False, "zfs"))
