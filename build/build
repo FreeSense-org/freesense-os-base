@@ -6,7 +6,8 @@ Runs the stages in order up to STAGE (default: smoke, the last one):
              us, part of the pinned base, or in the FreeBSD catalogue with its dependencies and shared libraries.
              Writes out/packages.json, the exact package versions this build uses.
   source     the patched FreeBSD tree with the pinned kernel contrib sources, in <work>/src.
-  base       world, kernel and the FreeSense-* base packages (out/base).
+  base       the official FreeBSD pkgbase packages of the pin, our patched kernel, and the few base packages our
+             patches change, repacked (out/base). Nothing else of FreeBSD is compiled.
   deps       the third-party packages check resolved, checksums verified, and our own builds of the ports that need
              our options (out/deps).
   freesense  the FreeSense packages, through freesense-system-ports/build-packages.sh (out/freesense).
@@ -153,8 +154,9 @@ def stage_inputs(context: Context, stage: str) -> dict:
         files = [BUILD / "source.py", *source.patch_files(COMPONENT), *tree]
         values = {"lock": {name: lock[name] for name in ("target", "targets", "freebsd_source", "kernel_contrib", "tree_files")}}
     elif stage == "base":
-        files = [BUILD / "guest/base.sh", BUILD / "nasm.sh", BUILD / "base-provides.json"]
-        values = {"source": stages.record(context, "source"), "image": lock["builder_image"]["sha256"]}
+        files = [BUILD / "guest/base.sh", BUILD / "nasm.sh", BUILD / "repack.py"]
+        values = {"source": stages.record(context, "source"), "image": lock["builder_image"]["sha256"],
+                  "pkgbase": lock["freebsd_base"], "packages": stages.record(context, "check")["base_packages"]}
     elif stage == "deps":
         files = [BUILD / "guest/ports.sh"]
         values = {"packages": stages.record(context, "check")["packages"], "ports": lock["ports_source"],
@@ -225,10 +227,22 @@ def check(context: Context) -> None:
     attempt("pinned ports tree", ports_tree)
     attempt("nasm", lambda: nasm_tarball(context))
 
+    official = lock["freebsd_base"]
+
+    def patched_files():
+        changed = source.git(context.freebsd, "diff-tree", "-r", "--name-only", "--no-renames", "--diff-filter=AMT",
+                             f"{pin['commit']}^{{tree}}", tree).split()
+        if missing := packages.unaccounted(changed, official):
+            raise ValueError("\n".join(f"{path} is changed by a patch but no base package carries it (lock.json freebsd_base)"
+                                      for path in missing))
+
+    if tree:
+        attempt("patched files outside the kernel", patched_files)
+
     def package_set():
         base = json.loads((BUILD / "base-provides.json").read_text(encoding="utf-8"))
-        if base["freebsd_commit"] != pin["commit"]:
-            raise ValueError("base-provides.json was recorded for another FreeBSD commit; record it again from a base build")
+        if (base["freebsd_commit"], base["pkgbase_sha256"]) != (pin["commit"], official["sha256"]):
+            raise ValueError("base-provides.json was recorded for another pin; run record_base.py on the pinned repository")
         for name, directory in lock["php"]["built_extensions"].items():
             if not (WORKSPACE / directory).is_dir():
                 raise ValueError(f"extension {name} is built by us, but {directory} does not exist")
@@ -236,15 +250,18 @@ def check(context: Context) -> None:
         text = subprocess.run(["tar", "-xOf", str(archive), "packagesite.yaml"], check=True, capture_output=True).stdout
         ours, wanted = packages.requirements(context.workspace, lock["php"])
         ours, wanted = packages.with_custom_ports(ours, wanted, lock["custom_ports"])
+        ours[official["kernel_package"]] = "stage base"
         result = packages.resolve(ours, wanted, packages.read_catalogue(text.decode("utf-8")), lock, base)
         context.out.mkdir(parents=True, exist_ok=True)
         record = {"repository": lock["packages"]["repository"], "catalogue_sha256": source.sha256(archive),
-                  "built_by_us": result["built"], "base": result["base"], "packages": packages.manifest(result["catalogue"])}
+                  "built_by_us": result["built"], "base": result["base"], "base_packages": result["base_packages"],
+                  "packages": packages.manifest(result["catalogue"])}
         if result["errors"]:
             (context.out / "packages.json").unlink(missing_ok=True)
             raise ValueError("\n".join(result["errors"]))
         (context.out / "packages.json").write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8", newline="\n")
-        print(f"    {len(record['packages'])} packages from the catalogue, built by us: {', '.join(sorted(result['built']))}")
+        print(f"    {len(record['packages'])} packages from the catalogue, {len(record['base_packages'])} official base packages, "
+              f"built by us: {', '.join(sorted(result['built']))}")
 
     attempt("packages", package_set)
     if problems:

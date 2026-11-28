@@ -10,6 +10,56 @@
 		"commit": "611046b15dbb92226c346cfbd61dffb4b402b4f6",
 		"osversion": 1600031
 	},
+	"freebsd_base": {
+		"url": "https://download.freebsd.org/snapshots/PKGBASE-REPOS/16.0-CURRENT/amd64/20261117/FreeBSD-16.0-CURRENT-amd64-pkgbase-repo-20261117-611046b15dbb-291235.tar",
+		"sha256": "5e478ac49ec1289eb536c51cb26967eb335d3de6927ab17f8d1dca0034694ed5",
+		"directory": "FreeBSD:16:amd64/16.snap20261116230050",
+		"version": "16.snap20261116230050",
+		"kernel_config": "FREESENSE",
+		"kernel_package": "FreeBSD-kernel-freesense",
+		"replace": {
+			"FreeBSD-rc": {
+				"files": {"/etc/rc": "libexec/rc/rc", "/etc/rc.shutdown": "libexec/rc/rc.shutdown"}
+			},
+			"FreeBSD-runtime": {
+				"files": {"/etc/gettytab": "libexec/getty/gettytab", "/etc/motd.template": "usr.bin/login/motd.template"},
+				"unprivileged": ["/usr/bin/login"]
+			},
+			"FreeBSD-bootloader": {
+				"files": {
+					"/boot/defaults/loader.conf": "stand/defaults/loader.conf",
+					"/boot/lua/drawer.lua": "stand/lua/drawer.lua",
+					"/boot/lua/gfx-install.lua": "stand/lua/gfx-install.lua",
+					"/boot/lua/gfx-orb.lua": "stand/lua/gfx-orb.lua",
+					"/boot/lua/brand-FreeSense.lua": "stand/lua/brand-FreeSense.lua",
+					"/boot/lua/logo-FreeSense.lua": "stand/lua/logo-FreeSense.lua",
+					"/boot/brand-fbsd.4th": "stand/forth/brand-fbsd.4th",
+					"/boot/logo-orb.4th": "stand/forth/logo-orb.4th",
+					"/boot/images/freesense-brand-rev.png": "stand/images/freesense-brand-rev.png",
+					"/boot/images/freesense-install-brand-rev.png": "stand/images/freesense-install-brand-rev.png",
+					"/boot/images/freesense-logo-rev.png": "stand/images/freesense-logo-rev.png"
+				},
+				"remove": ["/boot/images/freebsd-brand-rev.png", "/boot/images/freebsd-brand.png", "/boot/images/freebsd-install-brand-rev.png", "/boot/images/freebsd-logo-rev.png"],
+				"wiring": ["stand/lua/Makefile", "stand/images/Makefile"]
+			},
+			"FreeBSD-ppp": {
+				"programs": {"/usr/sbin/ppp": "usr.sbin/ppp"}
+			},
+			"FreeBSD-utilities": {
+				"programs": {"/usr/bin/resizewin": "usr.bin/resizewin"},
+				"unprivileged": ["/usr/bin/quota"]
+			},
+			"FreeBSD-pf": {
+				"unprivileged": ["/usr/sbin/authpf", "/usr/sbin/authpf-noip"]
+			}
+		},
+		"not_shipped": {
+			"release/": "build configuration",
+			"tests/": "the FreeBSD test suite",
+			"usr.sbin/bsdinstall/": "2.0 installs with freesense-install",
+			"share/man/": "no manual pages for our changes"
+		}
+	},
 	"builder_image": {
 		"file": "FreeBSD-16.0-CURRENT-amd64-BASIC-CLOUDINIT-20261117-611046b15dbb-291235-ufs.qcow2.xz",
 		"url": "https://download.freebsd.org/snapshots/VM-IMAGES/16.0-CURRENT/amd64/20261117/FreeBSD-16.0-CURRENT-amd64-BASIC-CLOUDINIT-20261117-611046b15dbb-291235-ufs.qcow2.xz",

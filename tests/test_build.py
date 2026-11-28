@@ -19,6 +19,7 @@ BUILD = COMPONENT / "build"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(BUILD))
 import packages  # noqa: E402
+import repack  # noqa: E402
 import source  # noqa: E402
 import stages  # noqa: E402
 import vm  # noqa: E402
@@ -45,6 +46,11 @@ class LockTests(unittest.TestCase):
         self.assertEqual(LOCK["freebsd_source"]["commit"], BASE["freebsd_commit"])
         for local in LOCK["tree_files"]["add"].values():
             self.assertTrue((COMPONENT / local).is_file(), local)
+        official = LOCK["freebsd_base"]
+        self.assertEqual((official["sha256"], official["version"]), (BASE["pkgbase_sha256"], BASE["version"]))
+        for name, spec in official["replace"].items():
+            self.assertIn(name, BASE["packages"])
+            self.assertTrue(set(spec) <= {"files", "remove", "wiring", "programs", "unprivileged"}, name)
 
     def test_patches_carry_no_binary_data_or_vendored_library(self):
         patches = source.patch_files(COMPONENT)
@@ -56,8 +62,9 @@ class LockTests(unittest.TestCase):
         """Without the catalogue: every FreeSense name must come from our ports or the pinned base."""
         ours, wanted = packages.requirements(COMPONENT.parent, LOCK["php"])
         for name, who, *_ in wanted:
-            if name.startswith("FreeSense"):
-                self.assertTrue(name in ours or name in BASE["packages"], f"{name} asked for by {who}")
+            if name.startswith(("FreeSense", "FreeBSD-")):
+                self.assertTrue(name in ours or name in BASE["packages"] or name == LOCK["freebsd_base"]["kernel_package"],
+                                f"{name} asked for by {who}")
         self.assertIn("installer", {who for _, who, *_ in wanted})
 
 
@@ -140,6 +147,36 @@ class CustomPortTests(unittest.TestCase):
         self.assertEqual([], stages.option_problems("o", port, {"XAUTH": "on", "VSTR": "on", "SMP": "off"}))
         self.assertEqual(["o: option VSTR is not on", "o: option SMP is on"],
                          stages.option_problems("o", port, {"XAUTH": "on", "SMP": "on"}))
+
+
+class BaseTests(unittest.TestCase):
+    def test_closure_follows_dependencies_and_libraries(self):
+        recorded = {"a": {"deps": ["b"], "shlibs_required": ["libc.so"], "shlibs_provided": []},
+                    "b": {"deps": [], "shlibs_required": [], "shlibs_provided": []},
+                    "c": {"deps": [], "shlibs_required": [], "shlibs_provided": ["libc.so"]},
+                    "d": {"deps": [], "shlibs_required": [], "shlibs_provided": ["libx.so"]},
+                    "unused": {"deps": [], "shlibs_required": [], "shlibs_provided": []}}
+        self.assertEqual(["a", "b", "c", "d"], packages.base_closure(recorded, {"a"}, {"libx.so"}))
+
+    def test_a_patched_file_without_a_package_is_reported(self):
+        official = {"replace": {"FreeBSD-x": {"files": {"/etc/rc": "libexec/rc/rc"}, "programs": {"/usr/sbin/p": "usr.sbin/p"}}},
+                    "not_shipped": {"release/": "config"}}
+        changed = ["sys/net/if.c", "libexec/rc/rc", "usr.sbin/p/main.c", "release/conf/x", "bin/ls/ls.c"]
+        self.assertEqual(["bin/ls/ls.c"], packages.unaccounted(changed, official))
+
+    def test_every_installer_base_name_is_official_or_our_kernel(self):
+        names = [name for name, who, *_ in packages.requirements(COMPONENT.parent, LOCK["php"])[1] if who == "installer"]
+        self.assertFalse([name for name in names if name.startswith("FreeSense-") and name != "FreeSense-system"])
+
+    def test_repacked_versions_and_privileges(self):
+        self.assertEqual("16.snap2.202611281200,1", repack.our_version("16.snap2", "202611281200"))
+        self.assertGreater(packages.version_key(repack.our_version("16.snap2", "202611281200")), packages.version_key("16.snap999"))
+        original = {"name": "x", "files": {"/bin/s": {"perm": "04555", "uname": "root", "sum": "1", "mtime": 1}, "/etc/a": {"perm": "0644"}}}
+        files, differ = repack.changed(original, {"unprivileged": ["/bin/s"], "files": {"/etc/new": "n"}, "remove": ["/etc/a"]})
+        self.assertEqual({"/bin/s": {"perm": "0555", "uname": "root"}, "/etc/new": {"uname": "root", "gname": "wheel", "perm": "0444"}}, files)
+        self.assertEqual(["/etc/a", "/etc/new", "/bin/s"], differ)
+        with self.assertRaisesRegex(ValueError, "not a set-id file"):
+            repack.changed(original, {"unprivileged": ["/etc/a"]})
 
 
 class NamingTests(unittest.TestCase):

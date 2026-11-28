@@ -18,12 +18,12 @@ import threading
 import time
 
 import packages
+import repack
 import source
 
 BUILD = Path(__file__).resolve().parent
 GUEST = BUILD / "guest"
 PUBLIC_KEY = BUILD.parent / "keys/freesense-2.0-pkg.pub"
-KERNEL = "FREESENSE"
 LABEL = "FREESENSE_INSTALL"
 HEARTBEAT = 300
 MARKER = {"check": "packages"}
@@ -103,6 +103,7 @@ def run_logged(argv: list, log: Path, what: str, show: str, environment: dict | 
                 print(f"    ... {what}: {(time.monotonic() - started) / 60:.0f} min, now: ...{last[-150:]}", flush=True)
                 quiet = time.monotonic()
         status = process.wait()
+        process.stdout.close()
     if status:
         text = log.read_text(encoding="utf-8", errors="replace").splitlines()
         errors = [line for line in text if re.search(r"(^|\s)(error:|ERROR:|\*\*\* (Error|\[))|^FAIL|Stop in ", line)]
@@ -184,30 +185,59 @@ def query(package: Path, form: str, pkg: str = "pkg") -> str:
     return subprocess.run([pkg, "query", "-F", str(package), form], check=True, capture_output=True, text=True).stdout.strip()
 
 
+def pristine_file(context, path: str) -> bytes:
+    """A file of the unpatched pinned source."""
+    result = subprocess.run(["git", "--git-dir", str(context.freebsd), "cat-file", "blob",
+                             f"{context.lock['freebsd_source']['commit']}:{path}"], capture_output=True)
+    if result.returncode:
+        raise ValueError(f"{path} is not in the pinned source")
+    return result.stdout
+
+
+def official_packages(context, directory: Path) -> dict[str, Path]:
+    """The official packages this build takes, from the pinned repository tar."""
+    entry = context.lock["freebsd_base"]
+    url = entry["url"]
+    # Not in cache/distfiles: that travels with the results, and this is 1 GB.
+    archive = source.fetch_file(context.cache / "pkgbase" / url.rsplit("/", 1)[1], [url], entry["sha256"], context.mirror)
+    names = record(context, "check")["base_packages"]
+    members = [f"./{entry['directory']}/{name}-{entry['version']}.pkg" for name in names]
+    subprocess.run(["tar", "-xf", str(archive), "-C", str(fresh(directory)), *members], check=True)
+    return {name: directory / member for name, member in zip(names, members)}
+
+
 def base(context) -> None:
     require_builder(context)
+    entry = context.lock["freebsd_base"]
+    print(f"  official base: {len(record(context, 'check')['base_packages'])} packages of {entry['version']}", flush=True)
+    official = official_packages(context, context.work / "pkgbase")
     context.ensure_source()
-    repository = context.work / "base-repo"
-    fresh(repository)
-    run_logged(["sh", GUEST / "base.sh", context.work / "src", context.work / "obj", repository, jobs(), KERNEL, BUILD / "nasm.sh"],
-               context.logs / "base.log", "world, kernel and base packages", r"^(>>> |build/base:)")
-    built = sorted((p for p in repository.glob("*/*/*.pkg") if not p.is_symlink() and not p.parent.is_symlink()), key=lambda p: p.name)
-    versions = {path.parent.name for path in built}
-    if len(versions) != 1:
-        raise ValueError(f"expected one package set under {repository}, found {sorted(versions)}")
+    source.fetch_commit(context.freebsd, context.lock["freebsd_source"]["url"], context.lock["freebsd_source"]["commit"], context.mirror)
+    replace = {name: spec for name, spec in entry["replace"].items() if name in official}
+    programs = sorted({directory for spec in replace.values() for directory in spec.get("programs", {}).values()})
+    version = repack.our_version(entry["version"], time.strftime("%Y%m%d%H%M", time.gmtime()))
+    repository, compiled = fresh(context.work / "base-repo"), fresh(context.work / "base-programs")
+    run_logged(["sh", GUEST / "base.sh", context.work / "src", context.work / "obj", repository, jobs(), entry["kernel_config"],
+                BUILD / "nasm.sh", version, compiled, *programs], context.logs / "base.log", "kernel and our base programs",
+               r"^(>>> |build/base:)")
+    kernel = sorted(repository.glob(f"*/*/{entry['kernel_package']}-{version}.pkg"))
+    kernel = [path for path in kernel if not path.parent.is_symlink()]
+    if len(kernel) != 1:
+        raise ValueError(f"expected one {entry['kernel_package']} package under {repository}, found {len(kernel)}")
     target = fresh(context.out / "base")
-    for path in built:
-        # pkg repo writes its own catalogue files next to the packages.
-        if path.name.startswith("FreeSense-"):
-            link(path, target / path.name)
-    version = versions.pop()
-    names = {query(path, "%n") for path in sorted(target.glob("*.pkg"))}
-    provided = json.loads((BUILD / "base-provides.json").read_text(encoding="utf-8"))
-    missing = sorted(set(provided["packages"]) - names)
-    if missing:
-        raise ValueError(f"base-provides.json records packages this build did not make: {', '.join(missing)}")
-    write_record(context, "base", {"version": version, "packages": listing(target)})
-    print(f"    {len(names)} base packages, version {version}", flush=True)
+    link(kernel[0], target / kernel[0].name)
+    work = fresh(context.work / "repack")
+    for name, package in official.items():
+        if name not in replace:
+            link(package, target / package.name)
+            continue
+        print(f"  repacking {name}", flush=True)
+        repack.repack(package, replace[name], context.work / "src", lambda path: pristine_file(context, path), compiled,
+                      version, work, target)
+    remove_tree(work)
+    write_record(context, "base", {"version": version, "official": entry["version"], "pkgbase_sha256": entry["sha256"],
+                                   "replaced": sorted(replace), "kernel": kernel[0].name, "packages": listing(target)})
+    print(f"    {len(official)} official packages ({len(replace)} repacked), kernel {kernel[0].name}", flush=True)
 
 
 def catalogue_files(context) -> list[tuple[str, Path]]:
@@ -380,8 +410,10 @@ def iso(context) -> None:
                 "repository_key_sha256": source.sha256(context.public_key) if is_signed else None,
                 "inputs": {"freebsd_commit": context.lock["freebsd_source"]["commit"],
                            "ports_commit": context.lock["ports_source"]["commit"],
+                           "pkgbase_sha256": context.lock["freebsd_base"]["sha256"],
                            "builder_image_sha256": context.lock["builder_image"]["sha256"]},
-                "source": record(context, "source"), "base_version": record(context, "base")["version"],
+                "source": record(context, "source"), "base": {k: record(context, "base")[k] for k in
+                                                                ("version", "official", "replaced", "kernel")},
                 "third_party": record(context, "check")["packages"], "built_from_ports": record(context, "deps")["built_from_ports"],
                 "freesense": record(context, "freesense")["packages"], "media_packages": record(context, "repo")["packages"],
                 "builder_packages": context.builder_packages()}

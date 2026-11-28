@@ -41,17 +41,17 @@ PROFILES = {"runner": (4, 12288)}
 
 
 def size() -> tuple[int, int]:
-    """CPUs and MiB of memory for the VM: the whole machine but 3 GiB, unless FREESENSE_VM_PROFILE or
-    FREESENSE_VM_CPUS and FREESENSE_VM_MEMORY_MB say otherwise."""
+    """CPUs and MiB of memory for the VM: at most 10 CPUs and 20 GiB, leaving the machine 3 GiB, because the build host
+    may be shared; FREESENSE_VM_PROFILE or FREESENSE_VM_CPUS and FREESENSE_VM_MEMORY_MB say otherwise."""
     name = os.environ.get("FREESENSE_VM_PROFILE")
     if name and name not in PROFILES:
         raise ValueError(f"unknown FREESENSE_VM_PROFILE {name}; known: {', '.join(PROFILES)}")
     profile = PROFILES.get(name)
-    cpus = int(os.environ.get("FREESENSE_VM_CPUS") or (profile[0] if profile else min(os.cpu_count() or 1, 32)))
+    cpus = int(os.environ.get("FREESENSE_VM_CPUS") or (profile[0] if profile else min(os.cpu_count() or 1, 10)))
     memory = os.environ.get("FREESENSE_VM_MEMORY_MB") or (profile[1] if profile else None)
     if not memory:
         total = re.search(r"MemTotal:\s+(\d+)", Path("/proc/meminfo").read_text(encoding="ascii"))
-        memory = min(int(total[1]) // 1024 - 3072, 32768) // 256 * 256
+        memory = min(int(total[1]) // 1024 - 3072, 20480) // 256 * 256
     if int(memory) < 6144:
         raise ValueError(f"the build VM needs at least 6 GiB of memory, {memory} MiB are available for it")
     return cpus, int(memory)
@@ -310,7 +310,7 @@ def sparse(path: Path, size_gib: int) -> Path:
 RESULTS = ["state", "out", "cache/catalogue", "cache/distfiles"]
 TREE = ["freesense", "freesense-native", "freesense-system-ports", "freesense-os-base"]
 # Free space on the host, by the stages that run: the image, the VM's disks and the results (twice, in transit).
-NEEDED_GIB = {"base": 35, "other": 20}
+NEEDED_GIB = {"base": 25, "other": 20}
 PASSED_ON = ("FREESENSE_BUILD_ID", "FREESENSE_JOBS", "FREESENSE_REQUIRE_SIGNED")
 
 

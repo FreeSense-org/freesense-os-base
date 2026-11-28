@@ -143,7 +143,10 @@ def resolve(ours: dict, wanted: list, catalogue: dict, lock: dict, base: dict) -
         if origin and entry["origin"].split("@")[0] != origin.split("@")[0]:
             errors.append(f"{who} names origin {origin} for {name}; the catalogue says {entry['origin']}")
 
-    provided = set(base["shlibs"])
+    recorded = base["packages"] if isinstance(base["packages"], dict) else {}
+    provided = set(base.get("shlibs", []))
+    for entry in recorded.values():
+        provided.update(entry["shlibs_provided"])
     for entry in taken.values():
         provided.update(entry.get("shlibs_provided", []))
     osversion = lock["freebsd_source"]["osversion"]
@@ -156,7 +159,42 @@ def resolve(ours: dict, wanted: list, catalogue: dict, lock: dict, base: dict) -
         for library in entry.get("shlibs_required", []):
             if library not in provided:
                 errors.append(f"{name}: needs {library}, which neither the pinned base nor the package set provides")
-    return {"errors": sorted(set(errors)), "catalogue": taken, "built": built, "base": sorted(from_base)}
+    needed = {library for entry in taken.values() for library in entry.get("shlibs_required", [])}
+    needed -= {library for entry in taken.values() for library in entry.get("shlibs_provided", [])}
+    closure = base_closure(recorded, from_base, needed) if recorded else sorted(from_base)
+    return {"errors": sorted(set(errors)), "catalogue": taken, "built": built, "base": sorted(from_base),
+            "base_packages": closure}
+
+
+def base_closure(recorded: dict, names: set, libraries: set) -> list[str]:
+    """The official base packages an appliance takes: the installer's, those with libraries the third-party packages
+    need, and everything these depend on."""
+    provider = {}
+    for name, entry in sorted(recorded.items()):
+        for library in entry["shlibs_provided"]:
+            provider.setdefault(library, name)
+    pending = sorted(names) + sorted(provider[library] for library in libraries if library in provider)
+    taken = set()
+    while pending:
+        name = pending.pop()
+        if name in taken or name not in recorded:
+            continue
+        taken.add(name)
+        pending += recorded[name]["deps"]
+        pending += [provider[library] for library in recorded[name]["shlibs_required"] if library in provider]
+    return sorted(taken)
+
+
+def unaccounted(changed: list[str], base: dict) -> list[str]:
+    """Every file the patches change outside sys/ must reach the appliance, or be listed as not shipped."""
+    covered = set()
+    for spec in base["replace"].values():
+        covered.update(spec.get("files", {}).values())
+        covered.update(spec.get("wiring", []))
+        covered.update(spec.get("programs", {}).values())
+    directories = tuple(f"{value}/" for spec in base["replace"].values() for value in spec.get("programs", {}).values())
+    # Files the patches delete need no place.
+    return [path for path in changed if not path.startswith(("sys/", *base["not_shipped"], *directories)) and path not in covered]
 
 
 def manifest(entries: dict) -> list[dict]:
