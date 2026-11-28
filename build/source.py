@@ -19,6 +19,21 @@ def sha256(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+# pkg's base32 alphabet; it packs the digest from the least significant bit.
+PKG_BASE32 = "ybndrfg8ejkmcpqxot1uwisza345h769"
+
+
+def checksum(path: Path, expected: str) -> str:
+    """The checksum of a file in the form of `expected`: a SHA-256 in hex (our pins), or the FreeBSD catalogue's
+    `2$...`, which is pkg's type 2: BLAKE2b in its base32."""
+    if not expected.startswith("2$"):
+        return sha256(path)
+    with path.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "blake2b").digest()
+    value = int.from_bytes(digest, "little")
+    return "2$" + "".join(PKG_BASE32[(value >> shift) & 31] for shift in range(0, len(digest) * 8, 5))
+
+
 def git(repository: Path, *args: str, index: Path | None = None, work: Path | None = None, stdin: str | None = None) -> str:
     # The index and work tree are set per command only; they never leak into other git calls.
     environment = {k: v for k, v in os.environ.items() if k not in {"GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"}}
@@ -69,10 +84,10 @@ def fetch_file(destination: Path, urls: list[str], digest: str, mirror: Path | N
                     failures.append(f"{url}: {error}")
             else:
                 raise ValueError(f"could not download {destination.name}: {'; '.join(failures)}")
-        got = sha256(partial)
+        got = checksum(partial, digest)
         if got != digest:
             partial.unlink()
-            raise ValueError(f"{destination.name} has sha256 {got}, the lock says {digest}")
+            raise ValueError(f"{destination.name} has checksum {got}, the lock says {digest}")
         partial.replace(destination)
     elif sha256(destination) != digest:
         raise ValueError(f"{destination} does not match the sha256 in the lock; delete it to fetch it again")

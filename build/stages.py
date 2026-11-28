@@ -241,7 +241,7 @@ def base(context) -> None:
 
 
 def catalogue_files(context) -> list[tuple[str, Path]]:
-    """Download exactly what check resolved. The catalogue's sum is the SHA-256 of the package file."""
+    """Download exactly what check resolved. The catalogue's sum names its own type."""
     resolved = record(context, "check")
     cache = context.cache / "packages"
     files = []

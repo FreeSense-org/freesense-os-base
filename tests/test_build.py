@@ -68,6 +68,19 @@ class LockTests(unittest.TestCase):
         self.assertIn("installer", {who for _, who, *_ in wanted})
 
 
+class ChecksumTests(unittest.TestCase):
+    def test_the_catalogue_form_and_the_hex_form(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "p.pkg"
+            path.write_bytes(b"freesense")
+            catalogue = source.checksum(path, "2$")
+            self.assertRegex(catalogue, r"^2\$[ybndrfg8ejkmcpqxot1uwisza345h769]{103}$")
+            self.assertEqual(source.checksum(path, catalogue), catalogue)
+            self.assertEqual(source.checksum(path, "0" * 64), source.sha256(path))
+            path.write_bytes(b"freesensf")
+            self.assertNotEqual(source.checksum(path, "2$"), catalogue)
+
+
 class PlistTests(unittest.TestCase):
     def test_manifest_paths_are_decoded_and_config_files_stay_marked(self):
         files = {"/usr/share/i18n/csmapper/APPLE/ARABIC%25UCS.mps": {"perm": "0444"}, "/etc/a%25b": {"perm": "0644"}}
