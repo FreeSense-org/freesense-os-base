@@ -44,8 +44,11 @@ done
 
 echo "build/iso: checking the installer on the live system's own PHP"
 # The extensions the System's port asks for must load in this root.
+# A booting system builds the library search list itself; this root has never booted. Without it a library of the
+# packages does not find another one (ICU, which ext intl loads).
+chroot "$root" /sbin/ldconfig /lib /usr/lib /usr/local/lib
 # shellcheck disable=SC2016 # PHP, not shell
-chroot "$root" /usr/local/bin/php -r 'foreach (["ctype", "dom", "filter", "iconv", "intl", "ldap", "openssl", "pcntl", "posix", "sodium", "sqlite3", "zlib"] as $e) { if (!extension_loaded($e)) { fwrite(STDERR, "ERROR: PHP extension $e does not load\n"); exit(1); } } echo "build/iso: PHP ", PHP_VERSION, " with every extension\n";'
+chroot "$root" /usr/local/bin/php -r 'foreach(["ctype", "dom", "filter", "iconv", "intl", "ldap", "openssl", "pcntl", "posix", "sodium", "sqlite3", "zlib"] as $e) { if (!extension_loaded($e)) { fwrite(STDERR, "ERROR: PHP extension $e does not load\n"); exit(1); } } echo "build/iso: PHP ", PHP_VERSION, " with every extension\n";'
 status=0
 chroot "$root" /usr/local/bin/php /usr/local/sbin/freesense-install > "$work/usage.log" 2>&1 || status=$?
 { [ "$status" -eq 64 ] && grep -q '^Usage: freesense-install' "$work/usage.log"; } ||
