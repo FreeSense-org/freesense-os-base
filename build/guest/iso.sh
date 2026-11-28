@@ -68,7 +68,9 @@ cp -R "$media/." "$root/media/repo/"
 
 echo "build/iso: writing $(basename "$out")"
 cp "$root/boot/loader.efi" "$work/esp/EFI/BOOT/BOOTX64.EFI"
-makefs -t msdos -o fat_type=12 -o sectors_per_cluster=1 -o volume_label=EFISYS -s 4096k "$work/efiboot.img" "$work/esp"
+# FAT16, not the FAT12 of FreeBSD's mkisoimages: makefs of the pinned snapshot silently leaves the loader out of a 4 MB
+# FAT12 image, and the firmware then finds nothing to boot.
+makefs -t msdos -o fat_type=16 -o sectors_per_cluster=1 -o volume_label=EFISYS -s 4096k "$work/efiboot.img" "$work/esp"
 makefs -D -N "$root/etc" -t cd9660 -o "bootimage=i386;$root/boot/cdboot" -o no-emul-boot \
 	-o "bootimage=i386;$work/efiboot.img" -o no-emul-boot -o platformid=efi \
 	-o rockridge -o label="$label" -o publisher="The FreeSense Project" "$out" "$root"
