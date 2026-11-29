@@ -40,7 +40,8 @@ def bundle() -> bytes:
     output = io.BytesIO()
     with tarfile.open(fileobj=output, mode="w:gz") as archive:
         for path, mode in sorted(modes.items()):
-            if not path.startswith("/usr/local/") or not re.fullmatch(r"(?:/[A-Za-z0-9_.-]+)+", path):
+            # /etc/rc.initial is the one file outside /usr/local: the administrator's login shell.
+            if not (path.startswith("/usr/local/") or path == "/etc/rc.initial") or not re.fullmatch(r"(?:/[A-Za-z0-9_.-]+)+", path):
                 raise CheckError(f"review lab install path before expanding managed paths: {path}")
             file = source / path[1:]
             data = file.read_bytes()

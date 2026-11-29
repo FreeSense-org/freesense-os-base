@@ -22,6 +22,8 @@ def open_menu(page, group):
 
 def close_menu(page):
     """Close an open menu panel the way a keyboard operator does: Escape from inside it. The top layout's panel covers the page."""
+    # The shell closes the other panel in the `toggle` event, a queued task: let it run before choosing the panel to close.
+    page.evaluate("() => new Promise(done => setTimeout(done, 0))")
     summary = page.get_by_role('navigation', name='Appliance', exact=True).locator('details[open] > summary')
     if summary.count():
         summary.first.focus()

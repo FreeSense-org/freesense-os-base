@@ -80,6 +80,8 @@ def exercise_dhcp_leases(page, origin, key, container, docker, evidence=None):
         editor_grant = 'page-services-dhcpserver-editstaticmapping'
         mapping = origin + '/api/v1/services/dhcp/lan/mappings'
         seed_url = mapping + '/edit?lease=192.0.2.65'
+        # Reads belong to an interface; every save goes to the one command address and names it.
+        command = origin + '/api/v1/services/dhcp/mappings'
         login('page-status-dhcpleases','status:read')
         actual = page.request.get(endpoint, headers=auth)
         assert 'lab-client' in actual.text(), (actual.status, actual.text(), docker('exec', container, 'ls', '/check').decode())
@@ -134,9 +136,10 @@ def exercise_dhcp_leases(page, origin, key, container, docker, evidence=None):
         if evidence:
             page.screenshot(path=evidence / 'existing-reservation.png', full_page=True)
         page.get_by_label('Hostname', exact=True).fill('revised-printer')
-        with page.expect_response(lambda response: response.url == mapping + '/edit' and response.request.method == 'PUT') as edit:
+        with page.expect_response(lambda response: response.url == command + '/edit' and response.request.method == 'PUT') as edit:
             page.get_by_role('button',name='Save mapping',exact=True).click()
         assert edit.value.status == 200, edit.value.text()
+        assert edit.value.request.post_data_json['interface'] == 'lan'
         login('page-status-dhcpleases','status:read services.dhcp:write',extra=(editor_grant,),reservation='02:00:00:00:22:19')
         assert page.request.get(reserved_url,headers=auth).status == 404
         login('page-status-dhcpleases','status:read services.dhcp:write',extra=(editor_grant,))
@@ -152,7 +155,7 @@ def exercise_dhcp_leases(page, origin, key, container, docker, evidence=None):
         assert page.request.get(seed_url+'&lease=192.0.2.53',headers=auth).status == 400
         if evidence:
             page.screenshot(path=evidence / 'lease-to-mapping.png', full_page=True)
-        with page.expect_response(lambda response:response.url==mapping and response.request.method=='PUT') as persisted:
+        with page.expect_response(lambda response:response.url==command and response.request.method=='PUT') as persisted:
             page.get_by_role('button',name='Save mapping',exact=True).click()
         assert persisted.value.status == 200, persisted.value.text()
         config = ElementTree.fromstring(docker('exec',container,*cli,'backup'))

@@ -17,6 +17,9 @@ def exercise_dnssec(page, url, key, _container, _docker, evidence):
     messages = []
     page.on("request", lambda req: messages.append(req.url) if req.method == "PUT" else None)
     harden = page.get_by_label("Harden DNSSEC Data", exact=True)
+    # The DNSSEC panel is collapsed until opened (page design); the page remembers it for the rest of this run.
+    expect(page.locator("summary").filter(has_text="DNSSEC")).to_be_visible()
+    page.locator("summary").filter(has_text="DNSSEC").click()
     harden.check()
     page.get_by_role("button", name="Save advanced settings").click()
     expect(page.get_by_text("Enable DNSSEC Support in General Settings before enabling Harden DNSSEC Data.", exact=True)).to_be_visible()

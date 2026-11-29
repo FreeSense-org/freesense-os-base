@@ -45,7 +45,7 @@ def exercise_port_forwards(page, origin, credential, container, docker, evidence
 
     def fill_target(public, target, port):
         page.get_by_label("First WAN port", exact=True).fill(str(public))
-        page.get_by_label("LAN target address", exact=True).fill(target)
+        page.get_by_label("Redirect target address", exact=True).fill(target)
         page.get_by_label("First target port", exact=True).fill(str(port))
 
     sent = []
@@ -61,6 +61,9 @@ def exercise_port_forwards(page, origin, credential, container, docker, evidence
         expect(page.get_by_role("button", name="Edit by ID", exact=True)).to_be_visible()
         assert page.request.get(endpoint, headers=headers).status == 403
         list_button(page, "Add forward")
+        association = page.get_by_role("combobox", name="Filter rule association", exact=True)
+        expect(association).to_have_value("associated")
+        association.select_option("permit")
         page.get_by_role("combobox", name="Protocol", exact=True).select_option("tcp/udp")
         expect(page.locator("details").filter(has=page.locator("summary", has_text="Source"))).not_to_have_attribute("open", "")
         fill_target(14440, "192.0.2.20", 65535)
@@ -77,7 +80,7 @@ def exercise_port_forwards(page, origin, credential, container, docker, evidence
         fill_target(14440, "203.0.113.100", 24440)
         failed = click_put("Create forward")
         assert failed.status == 422 and "target" in failed.json()["error"]["fields"]
-        page.get_by_label("LAN target address", exact=True).fill("192.0.2.20")
+        page.get_by_label("Redirect target address", exact=True).fill("192.0.2.20")
         receipt = click_put("Create forward")
         assert receipt.status == 200 and set(receipt.json()["data"]) == {"revision", "id"}
         first = receipt.json()["data"]["id"]
@@ -120,23 +123,24 @@ def exercise_port_forwards(page, origin, credential, container, docker, evidence
         assert page.request.put(endpoint + "/edit", headers=edit_headers, data=blind).status == 200
         page.get_by_role("button", name="Refresh", exact=True).click()
         list_button(page, "Add forward")
+        page.get_by_role("combobox", name="Filter rule association", exact=True).select_option("permit")
         fill_target(14442, "192.0.2.30", 8443)
         overlapping = click_put("Create forward")
         assert overlapping.status == 422 and "public_port" in overlapping.json()["error"]["fields"]
         fill_target(14443, "192.0.2.30", 8443)
         second = click_put("Create forward").json()["data"]["id"]
         sign_in("page-firewall-nat-portforward")
-        expect(page.get_by_text("Saved WAN forwards", exact=True)).to_be_visible()
+        expect(page.get_by_text("Saved port forwards", exact=True)).to_be_visible()
         expect(page.get_by_role("button", name="Save forward", exact=True)).to_have_count(0)
         first_row, second_row = catalog()["forwards"]
         assert (first_row["id"], first_row["target"], first_row["protocol"], first_row["public_port_end"]) == (
             first, "192.0.2.21", "tcp/udp", 14442)
         assert second_row["id"] == second
         assert (first_row["source"], first_row["source_port"], first_row["source_port_end"]) == ("@PartnerHosts", 50999, 51000)
-        for header in ["Source address", "Source ports"]:
+        for header in ["Interface", "Source", "Destination", "NAT target", "Description"]:
             expect(page.get_by_role("columnheader", name=header, exact=True)).to_be_visible()
-        expect(page.get_by_role("cell", name="@PartnerHosts", exact=True)).to_be_visible()
-        expect(page.get_by_role("cell", name="50999–51000", exact=True)).to_be_visible()
+        cell = page.get_by_role("cell").filter(has_text="@PartnerHosts")
+        expect(cell).to_contain_text("50999–51000")
         sign_in("page-firewall-nat-portforward", "page-firewall-nat-portforward-edit")
         rules_ready(page)
         record_action(page, first, "Edit").click()
@@ -205,13 +209,14 @@ def exercise_port_forwards(page, origin, credential, container, docker, evidence
         docker("exec", "-i", container, *cli, "restore", input=ElementTree.tostring(document))
         sign_in("page-firewall-nat-portforward", "page-firewall-nat-portforward-edit", "page-firewall-aliases")
         list_button(page, "Add forward")
-        page.get_by_label("LAN target address", exact=True).fill("192.0.2.24")
+        page.get_by_label("Redirect target address", exact=True).fill("192.0.2.24")
         page.get_by_label("Include First WAN port", exact=True).uncheck()
         page.get_by_label("Include First target port", exact=True).uncheck()
         page.get_by_label("Include WAN port alias", exact=True).check()
         pub_alias = page.get_by_label("WAN port alias", exact=True)
-        expect(page.locator('#forward-public_port_alias option[value="IncomingPorts"]')).to_have_count(1)
+        expect(page.locator('#nat-public-port-alias option[value="IncomingPorts"]')).to_have_count(1)
         pub_alias.fill("IncomingPorts")
+        page.get_by_role("combobox", name="Filter rule association", exact=True).select_option("permit")
         page.locator('summary', has_text="Source").click()
         page.get_by_label("Include Source address or network", exact=True).check()
         page.get_by_label("Source address or network", exact=True).fill("@ExternalPeers")
@@ -228,7 +233,7 @@ def exercise_port_forwards(page, origin, credential, container, docker, evidence
         result = next(row for row in catalog()["forwards"] if row["id"] == alias_id)
         assert (result["public_port_alias"], result["source_port_alias"], result["source"]) == ("IncomingPorts", "ExternalPorts", "@ExternalPeers")
         assert "target_port" not in result and "public_port" not in result
-        expect(page.get_by_role("cell", name="Keep WAN ports", exact=True)).to_be_visible()
+        expect(page.get_by_role("cell").filter(has_text="Keep WAN ports")).to_be_visible()
         rules_ready(page)
         record_action(page, alias_id, "Edit").click()
         page.get_by_label("Include First target port", exact=True).check()

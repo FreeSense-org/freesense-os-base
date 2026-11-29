@@ -1,10 +1,13 @@
-"""The FreeBSD stages: base (world, kernel, pkgbase), deps, freesense, repo and iso.
+"""The FreeBSD stages: base (world, kernel, pkgbase), deps, freesense, repo, iso and cloud, with the Optional Package
+repository the cloud images need and the two smoke tests.
 
 Each writes its results under out/<stage>/ and out/<stage>.json, the record with checksums that later stages read and are
 keyed by. They run as root on the pinned FreeBSD host; on Linux build/vm.py provides that host.
 """
 # Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
 
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
 import json
 import os
 from pathlib import Path
@@ -25,6 +28,12 @@ BUILD = Path(__file__).resolve().parent
 GUEST = BUILD / "guest"
 PUBLIC_KEY = BUILD.parent / "keys/freesense-2.0-pkg.pub"
 LABEL = "FREESENSE_INSTALL"
+# Beside the installer's list: first boot from a datasource and both guest agents (each starts only on its own host).
+CLOUD_PACKAGES = ("FreeSense-cloud-init", "FreeSense-pkg-Qemu-Guest-Agent", "FreeSense-pkg-Open-VM-Tools")
+# The virtual disk of each image, sparse, as 1.2 (build-policy virtual_size_gib); the root grows on the first boot.
+CLOUD_SIZE_GIB = {"ufs": 16, "zfs": 32}
+CLOUD_FILESYSTEMS = ("ufs", "zfs")
+CLOUD_FORMATS = ("raw", "qcow2", "vmdk")
 HEARTBEAT = 300
 MARKER = {"check": "packages"}
 
@@ -434,3 +443,106 @@ def smoke(context) -> None:
     if status:
         raise ValueError(f"smoke test failed with exit code {status} (serial logs in {context.logs})")
     write_record(context, "smoke", {"iso": entry["iso"], "sha256": entry["sha256"], "result": "passed"})
+
+
+def optional_module():
+    """build/optional, which also runs on its own."""
+    loader = SourceFileLoader("freesense_optional", str(BUILD / "optional"))
+    module = module_from_spec(spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+def optional(context) -> None:
+    """The Optional Package repository, through build/optional: its own VM on Linux, directly on FreeBSD."""
+    module = optional_module()
+    (context.out / "optional.json").unlink(missing_ok=True)
+    if sys.platform.startswith("linux"):
+        module.in_vm(context, context.mirror)
+    else:
+        module.inside(context, context.workspace)
+    record(context, "optional")
+
+
+def cloud_repository(context, target: Path) -> None:
+    """Everything an image installs from: the packages of base, deps, freesense and the Optional repository, each as its
+    stage recorded it. The installer medium's repository has neither cloud-init nor the guest agents."""
+    stages_made = [(context.out / name, record(context, name)["packages"]) for name in ("base", "deps", "freesense")]
+    optional_record = record(context, "optional")
+    stages_made.append((context.out / "optional/All", optional_record["packages"]))
+    for directory, files in stages_made:
+        for path in verified(directory, files):
+            existing = target / path.name
+            if existing.exists():
+                if source.sha256(existing) != source.sha256(path):
+                    raise ValueError(f"two stages made different packages named {path.name}")
+                continue
+            link(path, existing)
+    names = [path.name for path in target.glob("*.pkg")]
+    for name in CLOUD_PACKAGES:
+        if not any(re.fullmatch(rf"{re.escape(name)}-[0-9][0-9a-z._,]*\.pkg", file) for file in names):
+            raise ValueError(f"the cloud images need {name}, which no stage made (is it in freesense-packages/publish.list?)")
+
+
+def cloud_files(prefix: str) -> list[dict]:
+    return [{"file": f"{prefix}-{filesystem}.{form}.xz", "filesystem": filesystem, "format": form, "compression": "xz",
+             "virtual_size_gib": CLOUD_SIZE_GIB[filesystem]}
+            for filesystem in CLOUD_FILESYSTEMS for form in CLOUD_FORMATS]
+
+
+def cloud(context) -> None:
+    require_builder(context)
+    if not shutil.which("qemu-img"):
+        raise ValueError("qemu-img is missing on the build host (package qemu-tools; lock.json build_host.cloud_packages)")
+    system = [e["file"] for e in record(context, "freesense")["packages"] if e["file"].startswith("FreeSense-system-")]
+    if len(system) != 1:
+        raise ValueError("expected exactly one FreeSense-system package")
+    is_signed = signed(context.out / "repo")
+    if not is_signed and os.environ.get("FREESENSE_REQUIRE_SIGNED"):
+        raise ValueError("the repository is not signed; sign it (build/sign-repo) before the cloud stage")
+    build_id = os.environ.get("FREESENSE_BUILD_ID")
+    prefix = iso_name(system[0], context.lock["target"], build_id)[:-len(".iso")]
+    scratch = fresh(context.work / "cloud-work")
+    repository = fresh(scratch / "repo")
+    cloud_repository(context, fresh(repository / "All"))
+    target = fresh(context.out / "cloud")
+    tool = pkg_static(context, scratch / "tool")
+    run_logged(["sh", GUEST / "cloud.sh", repository, target, scratch, tool, abi(context), prefix,
+                context.public_key if is_signed else "-", *(CLOUD_SIZE_GIB[name] for name in CLOUD_FILESYSTEMS),
+                *installer_list(context), *CLOUD_PACKAGES],
+               context.logs / "cloud.log", "cloud images", r"^(build/cloud:|CLOUD-READY|ERROR)")
+    packages_installed = (target / "packages.txt").read_text(encoding="utf-8").splitlines()
+    (target / "packages.txt").unlink()
+    files = []
+    for entry in cloud_files(prefix):
+        path = target / entry["file"]
+        if not path.is_file():
+            raise ValueError(f"the cloud stage made no {entry['file']}")
+        files.append({**entry, "sha256": source.sha256(path), "size": path.stat().st_size})
+    (target / "SHA256SUMS").write_text("".join(f"{e['sha256']}  {e['file']}\n" for e in files), encoding="utf-8",
+                                       newline="\n")
+    manifest = {"schema": "freesense.cloud-image/v1", "build_id": build_id, "architecture": context.lock["target"],
+                "firmware": ["bios", "uefi"], "virtual_size_gib": CLOUD_SIZE_GIB, "files": files,
+                "repository_signed": is_signed, "installed_packages": packages_installed,
+                "inputs": {"freebsd_commit": context.lock["freebsd_source"]["commit"],
+                           "ports_commit": context.lock["ports_source"]["commit"],
+                           "pkgbase_sha256": context.lock["freebsd_base"]["sha256"],
+                           "builder_image_sha256": context.lock["builder_image"]["sha256"]},
+                "freesense": record(context, "freesense")["packages"],
+                "optional": record(context, "optional")["built"], "builder_packages": context.builder_packages()}
+    (target / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8", newline="\n")
+    write_record(context, "cloud", {"files": files, "virtual_size_gib": CLOUD_SIZE_GIB, "repository_signed": is_signed})
+    remove_tree(scratch)
+    for entry in files:
+        print(f"    {entry['file']}: {entry['size'] / 1024 ** 2:.0f} MiB", flush=True)
+
+
+def cloud_smoke(context) -> None:
+    entry = record(context, "cloud")
+    verified(context.out / "cloud", entry["files"])
+    status = subprocess.run([sys.executable, str(BUILD / "smoke_cloud.py"), str(context.out / "cloud"),
+                             "--logs", str(context.logs)]).returncode
+    if status:
+        raise ValueError(f"cloud smoke test failed with exit code {status} (serial logs in {context.logs})")
+    write_record(context, "cloud-smoke", {"images": [{k: e[k] for k in ("file", "sha256")} for e in entry["files"]],
+                                          "result": "passed"})

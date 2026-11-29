@@ -62,7 +62,8 @@ function bootstrapInstall(string $root, string $stage, array $receipt, Closure $
 		bootRequire(isset($receipt[$required]), "Incomplete staged System payload: $required");
 	}
 	foreach ($receipt as $path => $attributes) {
-		bootRequire((bool)preg_match('#^/usr/local/(?:[a-zA-Z0-9_.-]+/)*[a-zA-Z0-9_.-]+$#D', $path)
+		// /etc/rc.initial is the one file outside /usr/local: the administrator's login shell.
+		bootRequire(($path === '/etc/rc.initial' || (bool)preg_match('#^/usr/local/(?:[a-zA-Z0-9_.-]+/)*[a-zA-Z0-9_.-]+$#D', $path))
 			&& !array_intersect(['.', '..'], explode('/', $path)), "Unreviewed install path: $path");
 		bootRequire(in_array($attributes['mode'], [0444, 0644, 0555, 0755, 0600], true)
 			&& bootMatches($stage . $path, $attributes), "Staged payload mismatch: $path");

@@ -13,10 +13,14 @@ Runs the stages in order up to STAGE (default: smoke, the last one):
   freesense  the FreeSense packages, through freesense-system-ports/build-packages.sh (out/freesense).
   repo       the package repository of the installer medium, unsigned, with its closure check (out/repo).
   iso        the hybrid installer ISO (UEFI and BIOS, CD and USB), SHA256SUMS and manifest.json (out/iso).
-  smoke      boot the ISO four ways and install it (UFS and ZFS) under QEMU (build/smoke.py).
+  smoke      boot the ISO four ways and install it (UFS and ZFS) under QEMU (build/smoke.py). The default end.
+  optional   the Optional Package repository (build/optional), which the cloud images take the guest agents from.
+  cloud      cloud images: UFS and ZFS, BIOS and UEFI, as raw, qcow2 and VMDK, compressed (out/cloud).
+  cloud-smoke  boot the cloud images with a synthetic NoCloud seed under QEMU (build/smoke_cloud.py).
 
 On FreeBSD (root, the pinned release) the stages run directly. On Linux with KVM, check runs on the host, source to iso
-in a throwaway VM from the pinned image (build/vm.py), smoke on the host. A stage whose inputs have not changed is not
+in a throwaway VM from the pinned image (build/vm.py), smoke on the host, optional and cloud each in a VM again,
+cloud-smoke on the host. The cloud stage on FreeBSD needs qemu-img. A stage whose inputs have not changed is not
 run again; --from STAGE runs STAGE and everything after it again. The results are plain directories: state/ and out/
 (with checksums in out/<stage>.json) and cache/catalogue are all a later run or another machine needs.
 
@@ -55,8 +59,11 @@ import vm
 BUILD = Path(__file__).resolve().parent
 COMPONENT = BUILD.parent
 WORKSPACE = COMPONENT.parent
-STAGES = ("check", "source", "base", "deps", "freesense", "repo", "iso", "smoke")
-HOST_STAGES = ("check", "smoke")
+STAGES = ("check", "source", "base", "deps", "freesense", "repo", "iso", "smoke", "optional", "cloud", "cloud-smoke")
+# Without a stage the driver ends with the installer; the cloud images are asked for by name.
+DEFAULT_STAGE = "smoke"
+# These boot machines under QEMU: they run on a Linux host only.
+BOOT_STAGES = ("smoke", "cloud-smoke")
 
 
 class Context:
@@ -140,6 +147,18 @@ def tree_files(workspace: Path) -> list[Path]:
     return found
 
 
+def optional_files(workspace: Path) -> list[Path]:
+    """What build/optional reads: the Optional Package ports and the System's, which they depend on."""
+    found = []
+    for folder in ("freesense-packages", packages.PORTS):
+        root = workspace / folder
+        for path in sorted(root.rglob("*")):
+            parts = path.relative_to(root).parts
+            if path.is_file() and not {"__pycache__", ".git", "node_modules"} & set(parts) and parts[0] not in ("tests", ".github"):
+                found.append(path)
+    return found
+
+
 def stage_inputs(context: Context, stage: str) -> dict:
     """Everything the stage reads, as digests. Later stages are keyed by the records of earlier ones, so a stage that
     is run again with the same result does not invalidate what follows."""
@@ -175,9 +194,25 @@ def stage_inputs(context: Context, stage: str) -> dict:
         values = {"repo": stages.record(context, "repo"), "build_id": os.environ.get("FREESENSE_BUILD_ID"),
                   "catalogue": source.sha256(catalogue) if catalogue.is_file() else None,
                   "public_key": source.sha256(context.public_key)}
-    else:
+    elif stage == "smoke":
         files = [BUILD / "smoke.py"]
         values = {"iso": stages.record(context, "iso")}
+    elif stage == "optional":
+        files = [BUILD / "optional", BUILD / "guest/optional.sh", BUILD / "packages.py", *optional_files(context.workspace)]
+        values = {"lock": {name: lock[name] for name in ("freebsd_source", "builder_image", "packages", "ports_source",
+                                                           "custom_ports", "php")},
+                  "packages": stages.record(context, "check")["packages"]}
+    elif stage == "cloud":
+        files = [BUILD / "guest/cloud.sh", installer]
+        catalogue = context.out / "repo/packagesite.pkg"
+        values = {name: stages.record(context, name) for name in ("base", "deps", "freesense", "optional")}
+        # Whether the images carry the repository key follows the signature of the installer's repository.
+        values |= {"build_id": os.environ.get("FREESENSE_BUILD_ID"),
+                   "catalogue": source.sha256(catalogue) if catalogue.is_file() else None,
+                   "public_key": source.sha256(context.public_key)}
+    else:
+        files = [BUILD / "smoke_cloud.py", BUILD / "smoke.py", BUILD / "vm.py"]
+        values = {"cloud": stages.record(context, "cloud")}
     # Names relative to the workspace, so the same inputs give the same key on the host and in the build VM.
     values["files"] = {path.resolve().relative_to(context.workspace).as_posix(): source.sha256(path) if path.is_file() else None
                        for path in files}
@@ -306,6 +341,9 @@ ACTIONS = {
     "freesense": (stages.freesense, ("out/freesense.json", "out/freesense")),
     "repo": (stages.repo, ("out/repo.json", "out/repo")), "iso": (stages.iso, ("out/iso.json", "out/iso")),
     "smoke": (stages.smoke, ("out/smoke.json",)),
+    "optional": (stages.optional, ("out/optional.json", "out/optional")),
+    "cloud": (stages.cloud, ("out/cloud.json", "out/cloud")),
+    "cloud-smoke": (stages.cloud_smoke, ("out/cloud-smoke.json",)),
 }
 
 
@@ -373,13 +411,19 @@ def run_stages(context: Context, last: str, forced_from: str | None, names: tupl
 
 
 def run_on_linux(context: Context, last: str, forced_from: str | None) -> None:
-    """check and smoke on this machine, the rest in a throwaway VM from the pinned image."""
+    """check and the boot tests on this machine, the rest in throwaway VMs from the pinned image."""
+    def reached(stage: str) -> bool:
+        return STAGES.index(last) >= STAGES.index(stage)
+
+    def forced_here(stage: str) -> bool:
+        return forced_from is not None and STAGES.index(forced_from) <= STAGES.index(stage)
+
     run_stages(context, "check", forced_from)
     if last == "check":
         return
     inside = STAGES[1:STAGES.index(min(last, "iso", key=STAGES.index)) + 1]
     forced = None
-    if forced_from and forced_from != "smoke":
+    if forced_from and STAGES.index(forced_from) <= STAGES.index("iso"):
         forced = max(forced_from, "source", key=STAGES.index)
     if (forced and forced in inside) or stale(context, inside):
         print(f"== build VM for: {', '.join(inside)}", flush=True)
@@ -387,8 +431,30 @@ def run_on_linux(context: Context, last: str, forced_from: str | None) -> None:
         vm.run_stages(context, inside[-1], forced if forced in inside else None, builds_base)
     else:
         print(f"== {', '.join(inside)}: unchanged, kept", flush=True)
-    if last == "smoke":
+    if reached("smoke"):
         run_stages(context, "smoke", forced_from, first="smoke")
+    if reached("optional"):
+        # build/optional brings its own VM.
+        run_stages(context, "optional", forced_from, first="optional")
+    if reached("cloud"):
+        if forced_here("cloud") or stale(context, ("cloud",)):
+            print("== build VM for: cloud", flush=True)
+            vm.run_stages(context, "cloud", "cloud" if forced_here("cloud") else None, False)
+        else:
+            print("== cloud: unchanged, kept", flush=True)
+    if reached("cloud-smoke"):
+        run_stages(context, "cloud-smoke", forced_from, first="cloud-smoke")
+
+
+def on_freebsd(last: str, forced_from: str | None) -> tuple[str, str | None, tuple]:
+    """The last stage, --from and the stages of a FreeBSD host, which boots no test machines."""
+    names = tuple(name for name in STAGES if name not in BOOT_STAGES)
+    while last not in names:
+        last = STAGES[STAGES.index(last) - 1]
+    if forced_from is not None:
+        forced_from = next((name for name in names[:names.index(last) + 1] if STAGES.index(name) >= STAGES.index(forced_from)),
+                           None)
+    return last, forced_from, names
 
 
 def sign(context: Context, key: Path) -> None:
@@ -399,7 +465,7 @@ def sign(context: Context, key: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("stage", nargs="?", choices=STAGES, default=STAGES[-1], help="run up to this stage")
+    parser.add_argument("stage", nargs="?", choices=STAGES, default=DEFAULT_STAGE, help="run up to this stage")
     parser.add_argument("--from", dest="forced_from", choices=STAGES, help="run this stage and the later ones again")
     parser.add_argument("--work", type=Path, default=os.environ.get("FREESENSE_BUILD_DIR"),
                         help="cache, state and results (default: FREESENSE_BUILD_DIR or the workspace's ignored build folder)")
@@ -416,12 +482,14 @@ def main() -> None:
     context = Context(work, args.mirror.resolve() if args.mirror else None, refresh)
     if args.public_key:
         context.public_key, context.public_key_given = args.public_key.resolve(), True
-    linux = sys.platform.startswith("linux")
-    run = run_on_linux if linux else run_stages
     last, forced = args.stage, args.forced_from
-    if not linux and last == "smoke":
-        last = "iso"
-        forced = None if forced == "smoke" else forced
+    if sys.platform.startswith("linux"):
+        run = run_on_linux
+    else:
+        last, forced, names = on_freebsd(last, forced)
+
+        def run(context, last, forced):
+            run_stages(context, last, forced, names=names)
     if args.sign_key and STAGES.index(last) >= STAGES.index("repo"):
         run(context, "repo", forced if forced and STAGES.index(forced) <= STAGES.index("repo") else None)
         sign(context, args.sign_key.resolve())

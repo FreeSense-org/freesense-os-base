@@ -29,7 +29,8 @@ def exercise_services(page, origin, key, container, docker, evidence=None):
         api = page.request.get(endpoint, headers=auth)
         assert api.ok
         rows = api.json()['data']
-        assert {row['id'] for row in rows} == {'dhcp4', 'kea6', 'dhcrelay', 'resolver', 'filterlog', 'package-andwatch', 'package-softflowd', 'package-net-snmp'}, sorted(row['id'] for row in rows)
+        assert {row['id'] for row in rows} == {'dhcp4', 'kea6', 'dhcrelay', 'resolver', 'dns-forwarder', 'upnp', 'igmpproxy', 'snmp', 'captiveportal', 'filterlog',
+            'package-andwatch', 'package-softflowd', 'package-net-snmp'}, sorted(row['id'] for row in rows)
         assert all(set(row) == {'id', 'name', 'description', 'state'} for row in rows)
         page.goto(origin + '/packages')
         fill_api_key(page, key)
@@ -38,6 +39,7 @@ def exercise_services(page, origin, key, container, docker, evidence=None):
         menu_link(page, 'Status', 'Status: Services').click()
         expect(page.get_by_role('heading', name='Services status', exact=True)).to_be_visible()
         expect(page.get_by_role('cell', name='DNS Resolver', exact=True)).to_be_visible()
+        expect(page.get_by_role('cell', name='Captive Portal', exact=True)).to_be_visible()
         expect(page.get_by_role('cell', name='SNMP (NET-SNMP)', exact=True)).to_be_visible()
         search = page.get_by_label('Search services')
         search.fill('kea')

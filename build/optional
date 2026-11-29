@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Build the Optional Package repository: build/optional [--work DIR] [--sign-key KEY --public-key PUB]
 
-A job of its own beside build/build: it reads the System's port tree because Optional Packages depend on the System,
+A job of its own beside build/build, which also runs it as its optional stage (the cloud images take the guest agents
+from it): it reads the System's port tree because Optional Packages depend on the System,
 and nothing of the System build reads anything here. It builds the origins of freesense-packages/publish.list with the
 pinned ports tree and writes <work>/out/optional: All/ with those packages and the third-party packages that run with
 them and are not part of the System, the catalogue, and optional.json. --sign-key signs it (build/sign-repo). On
@@ -162,13 +163,14 @@ def in_vm(context, mirror: Path | None) -> None:
     lock = context.lock
     vm.preflight(context.work, 20)
     base = vm.image(lock, context.cache / "images")
-    tree = [*vm.TREE, PACKAGES]
     with vm.Scratch(context.work / "vm-optional") as directory:
-        incoming = vm.archive(directory / "tree.raw", context.workspace, tree, (".git", "__pycache__", "local-output", "node_modules"))
+        incoming = vm.archive(directory / "tree.raw", context.workspace, vm.TREE, (".git", "__pycache__", "local-output", "node_modules"))
         kept = ["cache/catalogue", "cache/packages", "cache/distfiles"]
         cache = vm.archive(directory / "in.raw", context.work, kept)
         outgoing = vm.sparse(directory / "out.raw", 8)
         body = "\n".join([
+            # A kept work disk (FREESENSE_VM_DISK) has the last run's tree and results.
+            "rm -rf /work/tree /work/out/optional /work/out/optional.json /work/out/logs",
             "mkdir -p /work/tree",
             "tar -xf \"$(disk fstree)\" -C /work/tree",
             "tar -xf \"$(disk fsin)\" -C /work",
@@ -195,7 +197,10 @@ def in_vm(context, mirror: Path | None) -> None:
                     results.mkdir()
                     subprocess.run(["tar", "-xf", str(outgoing), "-C", str(results), "--no-same-owner"], check=True)
                     for name in ("out/optional", "out/optional.json", "out/logs", *kept):
-                        if (results / name).exists():
+                        if name == "out/logs" and (results / name).is_dir():
+                            # Beside the logs of the other stages, not instead of them.
+                            shutil.copytree(results / name, context.work / name, dirs_exist_ok=True)
+                        elif (results / name).exists():
                             target = context.work / name
                             if target.is_dir():
                                 shutil.rmtree(target)

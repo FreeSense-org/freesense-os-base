@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from importlib.util import module_from_spec, spec_from_file_location
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -45,7 +46,8 @@ class WorkflowRules(unittest.TestCase):
 
     def test_the_committed_workflows_pass(self):
         for path in sorted(WORKFLOWS.glob("*.yml")):
-            self.assertEqual([], workflow_lint.lint(path.read_text(encoding="utf-8"), build=path.name == "v2-build.yml"), path.name)
+            self.assertEqual([], workflow_lint.lint(path.read_text(encoding="utf-8"), build=path.name == "v2-build.yml",
+                                                    publish=path.name == "v2-publish.yml"), path.name)
 
     def test_publication_and_credentials_are_refused(self):
         self.assertEqual([], workflow_lint.lint(CLEAN))
@@ -62,6 +64,9 @@ class WorkflowRules(unittest.TestCase):
         step = ("      - uses: actions/upload-artifact@" + "a" * 40 + "\n        with:\n          path: out/*.iso\n")
         self.assertRefused(CLEAN + step)
         self.assertEqual([], workflow_lint.lint(CLEAN + step + "        if: inputs.upload_iso\n"))
+        for path in ("out/a.vmdk.xz", "${{ env.HOME }}/work/out/cloud", "${{ env.HOME }}/work/out/iso/*"):
+            self.assertRefused(CLEAN + step.replace("out/*.iso", path))
+        self.assertEqual([], workflow_lint.lint(CLEAN + step.replace("out/*.iso", "x/work/out/cloud/manifest.json")))
 
     def test_only_the_signing_job_names_the_key(self):
         build = (WORKFLOWS / "v2-build.yml").read_text(encoding="utf-8")
@@ -79,7 +84,7 @@ class WorkflowRules(unittest.TestCase):
 
     def test_the_self_hosted_runner_is_only_for_the_gated_build_jobs(self):
         build = (WORKFLOWS / "v2-build.yml").read_text(encoding="utf-8")
-        self.assertEqual(3, build.count("runs-on: [self-hosted, build-runner]"))
+        self.assertEqual(4, build.count("runs-on: [self-hosted, build-runner]"))
         self.assertEqual([], workflow_lint.lint(build, build=True))
         for old, new in (
                 ("  workflow_dispatch:\n", "  push:\n  workflow_dispatch:\n"),
@@ -87,6 +92,8 @@ class WorkflowRules(unittest.TestCase):
                 ("  workflow_dispatch:\n", "  pull_request:\n  workflow_dispatch:\n"),
                 ("needs: [check, gate-base]", "needs: [check]"),
                 ("needs: [check, sign, gate-image]", "needs: [check, sign]"),
+                ("needs: [check, image, gate-cloud]", "needs: [check, image]"),
+                ("  gate-cloud:\n", "  other-gate:\n"),
                 ("scripts/ci/runner.py gate\n\n  base:", "scripts/ci/runner.py gate || true\n\n  base:"),
                 ("  gate-packages:\n", "  other:\n"),
                 ("    timeout-minutes: 240\n", ""),
@@ -103,6 +110,40 @@ class WorkflowRules(unittest.TestCase):
             self.assertRefused(build.replace(old, new), build=True)
         # In any other file the runner is refused outright.
         self.assertRefused(build)
+
+    def test_only_the_publisher_gets_the_oidc_token(self):
+        publisher = (WORKFLOWS / "v2-publish.yml").read_text(encoding="utf-8")
+        self.assertEqual([], workflow_lint.lint(publisher, publish=True))
+        # The same text under another name.
+        self.assertRefused(publisher)
+        for old, new in (
+                ("  workflow_call:\n", "  workflow_dispatch:\n  workflow_call:\n"),
+                ("environment: publish-2.0", "environment: production"),
+                ("    runs-on: ubuntu-24.04\n", "    runs-on: [self-hosted, build-runner]\n"),
+                ("    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'\n", ""),
+                ("      id-token: write\n", "      id-token: write\n      actions: write\n"),
+                ("actions/download-artifact@", "actions/upload-artifact@"),
+                ("jobs:\n", "jobs:\n  other:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo\n"),
+                ("run: >-", "run: echo ${{ secrets.KEY }} >-")):
+            self.assertIn(old, publisher)
+            self.assertTrue(workflow_lint.lint(publisher.replace(old, new, 1), publish=True), new)
+
+    def test_publication_is_asked_for_and_follows_the_smoke_tests(self):
+        build = (WORKFLOWS / "v2-build.yml").read_text(encoding="utf-8")
+        call = "    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && inputs.publish && !inputs.nightly\n"
+        self.assertEqual(1, build.count(call))
+        self.assertEqual(1, build.count("id-token"))
+        for old, new in ((call, call.replace(" && !inputs.nightly", "")),
+                         (call, call.replace("&& inputs.publish", "&& inputs.upload_iso")),
+                         ("needs: [check, image, cloud]\n", "needs: [check, image]\n"),
+                         ("    uses: ./.github/workflows/v2-publish.yml\n", "    uses: ./.github/workflows/other.yml\n"),
+                         ("  gate-cloud:\n", "  gate-cloud:\n    permissions:\n      id-token: write\n")):
+            self.assertIn(old, build)
+            self.assertTrue(workflow_lint.lint(build.replace(old, new, 1), build=True), new)
+        inputs = build.split("\npermissions:")[0]
+        self.assertRegex(inputs, r"publish:\n        description: [^\n]+\n        type: boolean\n        default: false")
+        # GitHub's long-standing limit of workflow_dispatch inputs.
+        self.assertLessEqual(len(re.findall(r"^      [a-z_]+:$", inputs, re.M)), 10)
 
     def test_the_dispatcher_may_only_start_runs(self):
         text = CLEAN.replace("contents: read", "contents: read\n  actions: write")

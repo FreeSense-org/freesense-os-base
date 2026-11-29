@@ -308,16 +308,17 @@ def sparse(path: Path, size_gib: int) -> Path:
 
 # What goes into the build VM and comes back. The patched source, obj, ports tree and git caches stay inside it.
 RESULTS = ["state", "out", "cache/catalogue", "cache/distfiles"]
-TREE = ["freesense", "freesense-native", "freesense-system-ports", "freesense-os-base"]
+TREE = ["freesense", "freesense-native", "freesense-system-ports", "freesense-os-base", "freesense-packages"]
 # Free space on the host, by the stages that run: the image, the VM's disks and the results (twice, in transit).
-NEEDED_GIB = {"base": 25, "other": 20}
+NEEDED_GIB = {"base": 25, "cloud": 40, "other": 20}
 PASSED_ON = ("FREESENSE_BUILD_ID", "FREESENSE_JOBS", "FREESENSE_REQUIRE_SIGNED")
 
 
 def run_stages(context, last: str, forced_from: str | None, builds_base: bool) -> None:
     """Run the driver up to `last` inside the pinned image, with this work directory's results."""
-    preflight(context.work, NEEDED_GIB["base" if builds_base else "other"])
+    preflight(context.work, NEEDED_GIB["base" if builds_base else "cloud" if last == "cloud" else "other"])
     lock = context.lock
+    host_packages = lock["build_host"]["packages"] + (lock["build_host"]["cloud_packages"] if last == "cloud" else [])
     base = image(lock, context.cache / "images")
     environment = {name: os.environ[name] for name in PASSED_ON if os.environ.get(name)}
     if os.environ.get("GITHUB_ACTIONS"):
@@ -370,7 +371,7 @@ def run_stages(context, last: str, forced_from: str | None, builds_base: bool) -
                      'fingerprints: "/usr/share/keys/pkg", enabled: yes }'
         try:
             boot(directory, base, disks,
-                 lambda nonce: guest_script(nonce, repository, lock["build_host"]["packages"], True, body),
+                 lambda nonce: guest_script(nonce, repository, host_packages, True, body),
                  80, int(os.environ.get("FREESENSE_VM_TIMEOUT") or 5.5 * 3600), live=directory / LIVE)
         finally:
             collect(outgoing, context.work)

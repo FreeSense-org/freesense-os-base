@@ -53,9 +53,10 @@ def exercise_one_to_one(page, origin, key, container, docker, evidence=None):
         subnet = ".".join(ip.split(".")[:3]) + ".16/30"
         inside.fill(subnet)
         outside.fill("203.0.113.17")
-        page.get_by_role("button", name="Create mapping", exact=True).click()
+        with page.expect_response(lambda r: r.request.method == "PUT" and r.url == endpoint + "/create") as misaligned:
+            page.get_by_role("button", name="Create mapping", exact=True).click()
+        assert misaligned.value.status == 422
         expect(outside).to_have_attribute("aria-invalid", "true")
-        assert not writes
         schema = page.request.get(origin + "/api/v1/forms", headers=auth).json()["data"]["operations"]["createOneToOne"]
         create_headers = auth | {"X-FreeSense-Command":"createOneToOne"}
         invalid = {"enabled":True, "revision":schema["currentRevision"], "external":"203.0.113.17", "internal":subnet, "destination":"any"}

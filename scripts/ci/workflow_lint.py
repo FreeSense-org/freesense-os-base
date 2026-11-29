@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """The rules every FreeSense 2.0 workflow follows: build only, nothing published, GitHub-hosted runners.
 
+The one exception to "nothing published" and to "no OIDC token" is v2-publish.yml: it is callable only, its single job
+`publish` runs on a GitHub-hosted runner for a dispatch of the 2.0 branch in the environment publish-2.0 with
+id-token: write, and uses only checkout and download-artifact. v2-build.yml may call it from its job `publish` only,
+after the jobs check, image and cloud, for publish=true and never for the nightly; that job grants id-token: write.
+
 usage: workflow_lint.py [--dispatcher FILE ...] PATH...
 
 The one exception to "no secrets, no environment" is the `sign` job of v2-build.yml: environment signing-2.0 and the
 secret of the 2.0 test repository key, on the 2.0 branch only.
 
-The self-hosted runner also builds 1.x. Only the jobs base, packages and image of v2-build.yml may use it, and only
+The self-hosted runner also builds 1.x. Only the jobs base, packages, image and cloud of v2-build.yml may use it, and only
 when the workflow can be started by workflow_dispatch alone, each job is limited to a dispatch of the 2.0 branch,
 waits for its own hosted gate job (scripts/ci/runner.py gate), has a time limit and uses no sudo and no /tmp.
 
@@ -42,11 +47,21 @@ SIGNING_SECRET = re.compile(r"^          [A-Z0-9_]+: \$\{\{ secrets\.FREESENSE_2
 SIGNING_CONDITION = "    if: github.ref == 'refs/heads/2.0' && github.event_name == 'workflow_dispatch'"
 SIGNING_ACTIONS = ("actions/checkout@", "actions/download-artifact@", "actions/upload-artifact@")
 # The only jobs that may use the self-hosted runner.
-RUNNER_JOBS = ("base", "packages", "image")
+RUNNER_JOBS = ("base", "packages", "image", "cloud")
 RUNNER_LABELS = "    runs-on: [self-hosted, build-runner]"
 RUNNER_CONDITION = "    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'"
 RUNNER_ONLY_TRIGGER = ["workflow_dispatch"]
-IMAGES = re.compile(r"\.(iso|img|raw|qcow2|pkg)\b", re.IGNORECASE)
+# An image by its name, or a whole folder of the build that holds images.
+IMAGES = re.compile(r"\.(iso|img|raw|qcow2|vmdk|pkg)\b|work/out/(cloud|iso)(/\*+)?\s*$", re.IGNORECASE | re.MULTILINE)
+# The publication exception.
+PUBLISH_WORKFLOW = "v2-publish.yml"
+PUBLISH_JOB = "publish"
+PUBLISH_ENVIRONMENT = "    environment: publish-2.0"
+PUBLISH_TOKEN = "      id-token: write"
+PUBLISH_ACTIONS = ("actions/checkout@", "actions/download-artifact@")
+PUBLISH_CONDITION = "    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'"
+PUBLISH_CALL = "    uses: ./.github/workflows/v2-publish.yml"
+CALL_CONDITION = PUBLISH_CONDITION + " && inputs.publish && !inputs.nightly"
 OWN = re.compile(r"^(\./|FreeSense-org/freesense-os-base/\.github/workflows/[\w.-]+@2\.0$)")
 UNTRUSTED = re.compile(r"\$\{\{[^}]*\b(inputs\.|github\.event\.|github\.head_ref|github\.ref_name)")
 
@@ -106,6 +121,56 @@ def signing_exception(lines: list[str]) -> tuple[set[int], list[str]]:
     return set(environment[:1] + secret[:1]), [f"{job.start + 1}: {problem}" for problem in problems]
 
 
+def publish_exception(lines: list[str]) -> tuple[set[int], list[str]]:
+    """The lines of v2-publish.yml that may name the environment and the OIDC token, and what is wrong with it."""
+    job = job_range(lines, PUBLISH_JOB)
+    body = [lines[number].rstrip() for number in job]
+    environment = [number for number in job if lines[number].rstrip() == PUBLISH_ENVIRONMENT]
+    token = [number for number in job if lines[number].rstrip() == PUBLISH_TOKEN]
+    problems = []
+    if triggers(lines) != ["workflow_call"]:
+        problems.append("the publisher is only called by another workflow")
+    jobs = lines[next((n for n, line in enumerate(lines) if line.rstrip() == "jobs:"), len(lines)) + 1:]
+    if [line.rstrip() for line in jobs if re.match(r"^  \S", line)] != [f"  {PUBLISH_JOB}:"]:
+        problems.append("the publisher has the one job publish")
+    for wanted in (PUBLISH_CONDITION, "    runs-on: ubuntu-24.04", "      contents: read"):
+        if wanted not in body:
+            problems.append(f"the publish job needs the line: {wanted.strip()}")
+    if len(environment) != 1 or len(token) != 1:
+        problems.append("the publish job names its environment once and its token once")
+    for number in job:
+        action = re.match(r"^\s*(?:- )?uses\s*:\s*(\S+)", lines[number])
+        if action and not action[1].startswith(PUBLISH_ACTIONS):
+            problems.append(f"the publish job uses only checkout and download-artifact, not {action[1]}")
+        if re.match(r"^\s+[a-z-]+\s*:\s*write", lines[number]) and lines[number].rstrip() != PUBLISH_TOKEN:
+            problems.append("the publish job has no other write permission")
+    if problems:
+        return set(), [f"{job.start + 1}: {problem}" for problem in problems]
+    return {environment[0], token[0]}, []
+
+
+def call_exception(lines: list[str]) -> tuple[set[int], list[str]]:
+    """The OIDC token line of the job of v2-build.yml that calls the publisher, and what is wrong with that job."""
+    job = job_range(lines, PUBLISH_JOB)
+    body = [lines[number].rstrip() for number in job]
+    token = [number for number in job if lines[number].rstrip() == PUBLISH_TOKEN]
+    if not token and PUBLISH_CALL not in body:
+        return set(), []
+    problems = []
+    if PUBLISH_CALL not in body or len(token) != 1:
+        problems.append("only the call of v2-publish.yml gets the OIDC token, once")
+    if CALL_CONDITION not in body or any(line.startswith("    if:") and line != CALL_CONDITION for line in body):
+        problems.append("publication runs only for a dispatch of 2.0 with publish=true, never the nightly")
+    needs = next((line for line in body if line.startswith("    needs:")), "")
+    if not {"check", "image", "cloud"} <= set(re.findall(r"[\w-]+", needs)):
+        problems.append("publication waits for the installer and cloud smoke tests (needs check, image and cloud)")
+    if triggers(lines) != ["workflow_dispatch"]:
+        problems.append("a publishing workflow is started by workflow_dispatch only")
+    if problems:
+        return set(), [f"{job.start + 1}: {problem}" for problem in problems]
+    return {token[0]}, []
+
+
 def triggers(lines: list[str]) -> list[str]:
     """The event names under the top-level `on:`."""
     for number, line in enumerate(lines):
@@ -162,11 +227,13 @@ def runner_exception(lines: list[str]) -> tuple[set[int], list[str]]:
     return allowed, problems
 
 
-def lint(text: str, dispatcher: bool = False, build: bool = False) -> list[str]:
+def lint(text: str, dispatcher: bool = False, build: bool = False, publish: bool = False) -> list[str]:
     lines = code_lines(text)
     allowed_lines, found = signing_exception(lines) if build else (set(), [])
     runner_lines, problems = runner_exception(lines) if build else (set(), [])
     allowed_lines, found = allowed_lines | runner_lines, found + problems
+    publishing, problems = call_exception(lines) if build else publish_exception(lines) if publish else (set(), [])
+    allowed_lines, found = allowed_lines | publishing, found + problems
     for number, line in enumerate(lines, 1):
         for pattern, why in FORBIDDEN if number - 1 not in allowed_lines else ():
             if re.search(pattern, line, re.IGNORECASE):
@@ -183,9 +250,9 @@ def lint(text: str, dispatcher: bool = False, build: bool = False) -> list[str]:
     for number, _, header, body in blocks(lines, "permissions"):
         if "write-all" in header or "read-all" in header:
             found.append(f"{number + 1}: name each permission")
-        for entry in [header, *body]:
+        for offset, entry in enumerate([header, *body]):
             for scope in re.findall(r"([a-z-]+)\s*:\s*write\b", entry):
-                if scope not in allowed:
+                if scope not in allowed and not (scope == "id-token" and number + offset in publishing):
                     found.append(f"{number + 1}: write permission {scope} is not allowed")
     for number, _, header, body in blocks(lines, "run"):
         for entry in [header, *body]:
@@ -230,7 +297,8 @@ def main() -> int:
     dispatchers = {path.resolve() for path in args.dispatcher}
     failures = 0
     for file in files:
-        for problem in lint(file.read_text(encoding="utf-8"), file.resolve() in dispatchers, file.name == SIGNING_WORKFLOW):
+        for problem in lint(file.read_text(encoding="utf-8"), file.resolve() in dispatchers, file.name == SIGNING_WORKFLOW,
+                            file.name == PUBLISH_WORKFLOW):
             print(f"{file.as_posix()}:{problem}")
             failures += 1
     print(f"{len(files)} workflows, {failures} problem(s)")

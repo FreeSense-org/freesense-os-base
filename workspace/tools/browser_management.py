@@ -257,20 +257,21 @@ def exercise_wan(page, name):
 
 def exercise_dhcp(page, name, evidence):
     endpoint = '/api/v1/services/dhcp/lan'
+    command = '/api/v1/services/dhcp/interface'
     with page.expect_response(lambda r: r.url.endswith(endpoint) and r.request.method == "GET") as first:
-        menu_link(page, "Services", "LAN DHCP").click()
+        menu_link(page, "Services", "DHCP Server").click()
     initial = first.value.json()["data"]
     assert not initial["enabled"] and initial["cidr"] == "192.0.2.1/24" and initial["device"] == "em0"
     save = page.get_by_role("button", name="Save DHCP settings", exact=True)
     form = page.locator("form").filter(has=save)
-    enabled = form.get_by_role("checkbox", name="Enable LAN DHCP", exact=True)
+    enabled = form.get_by_role("checkbox", name="Enable DHCP server on this interface", exact=True)
     start = form.get_by_label("First pool address", exact=True)
     end = form.get_by_label("Last pool address", exact=True)
     gateway = form.get_by_label("Router IPv4 address", exact=True)
     expect(start).to_be_hidden()
     enabled.check()
     sent = []
-    page.on("request", lambda r: sent.append(True) if r.method == "PUT" and r.url.endswith(endpoint) else None)
+    page.on("request", lambda r: sent.append(True) if r.method == "PUT" and r.url.endswith(command) else None)
     start.fill("192.0.2.100")
     end.fill("192.0.2.99")
     save.click()
@@ -288,7 +289,7 @@ def exercise_dhcp(page, name, evidence):
     dns = form.get_by_role("group", name="DNS servers", exact=True)
     dns.get_by_role("button", name="Add item").click()
     dns.get_by_role("textbox", name="DNS servers 1").fill("192.0.2.53")
-    writes = lambda r: r.url.endswith(endpoint) and r.request.method == "PUT"
+    writes = lambda r: r.url.endswith(command) and r.request.method == "PUT"
     with page.expect_response(writes) as updated:
         save.click()
     assert updated.value.status == 200, "Could not save the valid LAN DHCP pool"
@@ -301,7 +302,10 @@ def exercise_dhcp(page, name, evidence):
     expect(gateway).to_be_hidden()
     with page.expect_response(writes) as disabled:
         save.click()
-    assert disabled.value.status == 200 and set(disabled.value.request.post_data_json) == {"revision", "enabled"}
+    # Disabling sends none of the pool fields (the server keeps them); the interface options travel with every save.
+    posted = set(disabled.value.request.post_data_json)
+    assert disabled.value.status == 200 and {"interface", "revision", "enabled"} <= posted, disabled.value.text()
+    assert not posted & {"from", "to", "routerMode", "gateway", "dns", "defaultLease", "maxLease", "registrationDomain", "registrationPolicy"}, posted
     retained = disabled.value.json()["data"]
     assert not retained["enabled"] and retained["from"] == "192.0.2.100" and retained["to"] == "192.0.2.140"
     assert retained["routerMode"] == "explicit" and retained["gateway"] == "192.0.2.254" and retained["dns"] == ["192.0.2.53"]
@@ -377,20 +381,23 @@ def focused_dns_forwarders(page, url, key, name, _docker, evidence):
     view = url + "/api/v1/services/dns/forwarders"
     initial = page.request.get(view, headers=headers).json()["data"]
     enabled = page.get_by_label("Enable DNS Resolver", exact=True)
-    lan = page.get_by_label("Listen on the assigned LAN", exact=True)
+    strict = page.get_by_label("Strict Outgoing Network Interface Binding", exact=True)
     enabled.set_checked(not initial["service"]["enabled"])
-    lan.set_checked(not initial["service"]["listenLan"])
+    strict.set_checked(not initial["service"]["strictout"])
     with page.expect_response(lambda x: x.url == endpoint and x.request.method == "PUT") as saved:
         page.get_by_role("button", name="Save service settings").click()
     assert saved.value.status == 200, saved.value.text()
     after = page.request.get(view, headers=headers).json()["data"]
-    assert after["service"]["enabled"] != initial["service"]["enabled"] and after["service"]["listenLan"] != initial["service"]["listenLan"]
+    assert after["service"]["enabled"] != initial["service"]["enabled"] and after["service"]["strictout"] != initial["service"]["strictout"]
     assert after["forwarders"] == initial["forwarders"] and after["revision"] == initial["revision"]
     assert page.request.put(endpoint, headers=headers, data=initial["service"]).status == 409
     assert page.request.put(endpoint, headers=headers, data=initial["service"] | {"revision":after["service"]["revision"]}).status == 200
     page.get_by_role("link", name="Advanced Settings", exact=True).click()
     advanced = url + "/api/v1/services/dns/advanced"
     old = page.request.get(advanced, headers=headers).json()["data"]
+    # The tuning panels are collapsed until opened (page design); the page remembers them.
+    for title in ["Cache", "Query handling"]:
+        page.locator("summary").filter(has_text=title).click()
     for label in ["Hide identity","Hide version","Prefetch frequently queried records","Serve expired cache records"]:
         page.get_by_label(label, exact=True).check()
     min_ttl = page.get_by_label("Minimum cache TTL (seconds)", exact=True)

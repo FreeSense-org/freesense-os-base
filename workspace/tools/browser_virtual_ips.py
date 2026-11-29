@@ -130,7 +130,7 @@ def exercise_virtual_ips(page, origin, key, container, docker, evidence=None):
         destination.select_option(second["id"])
         page.get_by_label("First WAN port", exact=True).fill("25001")
         page.get_by_label("First target port", exact=True).fill("25002")
-        page.get_by_label("LAN target address", exact=True).fill("192.0.2.55")
+        page.get_by_label("Redirect target address", exact=True).fill("192.0.2.55")
         forward = capture(origin + "/api/v1/firewall/nat/port-forwards", page.get_by_role("button", name="Create forward", exact=True))
         assert forward.status == 200, forward.text()
         assert write("removeVirtualIp", "/remove", {"revision": revision, "id": second["id"]}).status in (409, 422)
@@ -140,7 +140,8 @@ def exercise_virtual_ips(page, origin, key, container, docker, evidence=None):
         expect(external).to_be_visible()
         selector = page.locator("datalist[id='" + external.get_attribute("list") + "']")
         expect(selector.locator("option[value='198.51.100.33']")).to_have_count(1)
-        expect(selector.locator("option[value='192.0.2.34']")).to_have_count(0)
+        # 1:1 mappings work on every interface, so the suggestions list every virtual IP, not only those on WAN.
+        expect(selector.locator("option[value='192.0.2.34']")).to_have_count(1)
         login("/firewall")
         add_rule(page)
         for ip in ["198.51.100.33", "192.0.2.34", "2001:db8:1::89"]:

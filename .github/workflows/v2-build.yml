@@ -1,7 +1,8 @@
 name: "2.0 build"
 
-# Build only. No publication and no channels. The one credential is the signing key of the 2.0 test package repository,
-# in the `sign` job alone, on a GitHub-hosted runner.
+# Build, test and, only on request (publish=true), upload the installer and cloud images as experimental downloads
+# (v2-publish.yml). No channel and no package repository. The one stored credential is the signing key of the 2.0 test
+# package repository, in the `sign` job alone, on a GitHub-hosted runner; publication uses the job's OIDC identity.
 #
 # Started by hand (gh workflow run v2-build.yml --ref 2.0) or by the nightly stub of this file on main; never by a push
 # or a pull request. The heavy jobs run on the self-hosted runner that also builds 1.x. 1.x always wins: a hosted gate
@@ -9,8 +10,9 @@ name: "2.0 build"
 # Hosted 1.x workflows do not count.
 # Stage results stay on the runner under ~/freesense2 (scripts/ci/runner.py holds the quota).
 #
-# This repository is public: any signed-in GitHub user can download the artifacts of a run. The installer image is
-# uploaded only on request (upload_iso); otherwise it stays on the runner.
+# This repository is public: any signed-in GitHub user can download the artifacts of a run. The installer and cloud
+# images are uploaded only on request (upload_iso, or publish for the transfer to the publish job); otherwise they stay
+# on the runner. The cloud images are built only with cloud_images.
 on:
   workflow_dispatch:
     inputs:
@@ -23,11 +25,6 @@ on:
       packages_ref:
         description: freesense-packages branch or commit
         default: '2.0'
-      target:
-        description: Target (arm64 is prepared in build/lock.json and disabled)
-        type: choice
-        options: [amd64]
-        default: amd64
       from_stage:
         description: Run this stage and the later ones again (empty to reuse what is unchanged)
         default: ''
@@ -36,7 +33,15 @@ on:
         type: boolean
         default: false
       upload_iso:
-        description: Keep the ISO as an artifact (any signed-in GitHub user can download it)
+        description: Keep the ISO (and cloud images) as artifacts (any signed-in GitHub user can download them)
+        type: boolean
+        default: false
+      cloud_images:
+        description: Also build and smoke test the cloud images (UFS and ZFS; raw, qcow2, VMDK)
+        type: boolean
+        default: false
+      publish:
+        description: Upload the tested ISO and cloud images as an experimental download (needs cloud_images)
         type: boolean
         default: false
       ignore_window:
@@ -71,6 +76,11 @@ jobs:
       complete: ${{ steps.driver.outputs.complete }}
       build_id: ${{ steps.commits.outputs.build_id }}
     steps:
+      - name: A publication needs the cloud images
+        if: inputs.publish && !inputs.cloud_images
+        run: |
+          echo '::error::publish=true also needs cloud_images=true'
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: repos/freesense-os-base
@@ -440,6 +450,8 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'
     runs-on: [self-hosted, build-runner]
     timeout-minutes: 180
+    outputs:
+      iso_sha256: ${{ steps.keep.outputs.iso_sha256 }}
     env:
       FREESENSE_VM_CPUS: '10'
       FREESENSE_VM_MEMORY_MB: '20480'
@@ -506,6 +518,7 @@ jobs:
           esac
           python3 -B ws/freesense-os-base/scripts/ci/runner.py watch -- ws/freesense-os-base/build/build "${options[@]}"
       - name: Keep the installer on the runner and collect the results
+        id: keep
         run: |
           set -euo pipefail
           python3 -B ws/freesense-os-base/scripts/ci/runner.py keep --home "${FREESENSE2_HOME}" --id "${FREESENSE_BUILD_ID}"
@@ -515,19 +528,21 @@ jobs:
           (cd "${FREESENSE2_HOME}/work/out" &&
             find . \( -name '*.json' -o -name '*.log' -o -name 'SHA256SUMS*' \) -exec cp --parents -t "${GITHUB_WORKSPACE}/results" {} +)
           (cd "${FREESENSE2_HOME}/work/out/iso" && find . -name '*.iso' -exec sha256sum {} +) | tee results/ISO.sha256 >> "${GITHUB_STEP_SUMMARY}"
+          echo "iso_sha256=$(cut -d' ' -f1 results/ISO.sha256)" >> "${GITHUB_OUTPUT}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: results
           path: results
           retention-days: 30
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: inputs.upload_iso || (inputs.nightly && vars.FREESENSE2_UPLOAD_ISO == 'true')
+        if: inputs.upload_iso || inputs.publish || (inputs.nightly && vars.FREESENSE2_UPLOAD_ISO == 'true')
         with:
           name: installer-${{ needs.check.outputs.build_id }}
           path: ${{ env.FREESENSE2_HOME }}/work/out/iso/*.iso
           if-no-files-found: error
           compression-level: 0
-          retention-days: 7
+          # Only for the transfer to the publish job when nobody asked to keep it.
+          retention-days: ${{ (inputs.upload_iso || inputs.nightly) && 7 || 1 }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
@@ -544,3 +559,135 @@ jobs:
           [ ! -f ws/freesense-os-base/scripts/ci/runner.py ] ||
             python3 -B ws/freesense-os-base/scripts/ci/runner.py clean --home "${HOME}/freesense2"
           rm -rf ws repos results
+
+  gate-cloud:
+    needs: image
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && inputs.cloud_images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: repos/freesense-os-base
+          persist-credentials: false
+      - name: 1.x always wins
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IGNORE_WINDOW: ${{ inputs.ignore_window }}
+        run: python3 -B repos/freesense-os-base/scripts/ci/runner.py gate
+
+  # The Optional Package repository, the cloud images and their smoke test, from the results the image job left on the
+  # runner.
+  cloud:
+    needs: [check, image, gate-cloud]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && inputs.cloud_images
+    runs-on: [self-hosted, build-runner]
+    timeout-minutes: 240
+    outputs:
+      sums_sha256: ${{ steps.collect.outputs.sums_sha256 }}
+    env:
+      FREESENSE_VM_CPUS: '10'
+      FREESENSE_VM_MEMORY_MB: '20480'
+      FREESENSE_VM_TIMEOUT: '7200'
+      FREESENSE_BUILD_ID: ${{ needs.check.outputs.build_id }}
+      FREESENSE_REQUIRE_SIGNED: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: repos/freesense-os-base
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreeSense-org/freesense
+          ref: ${{ needs.check.outputs.freesense }}
+          path: repos/freesense
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreeSense-org/freesense-system-ports
+          ref: ${{ needs.check.outputs.ports }}
+          path: repos/freesense-system-ports
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: FreeSense-org/freesense-packages
+          ref: ${{ needs.check.outputs.packages }}
+          path: repos/freesense-packages
+          persist-credentials: false
+      - name: Assemble the workspace
+        run: |
+          rm -rf ws
+          python3 -B repos/freesense-os-base/scripts/assemble-workspace.py --repos repos --dest ws
+      # The job may have waited for the runner: ask again, and start from a clean machine.
+      - name: Check the runner and make room
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IGNORE_WINDOW: ${{ inputs.ignore_window }}
+        run: |
+          set -euo pipefail
+          python3 -B ws/freesense-os-base/scripts/ci/runner.py gate
+          python3 -B ws/freesense-os-base/scripts/ci/runner.py prepare --home "${HOME}/freesense2"
+          {
+            echo "FREESENSE2_HOME=${HOME}/freesense2"
+            echo "TMPDIR=${HOME}/freesense2/tmp"
+            echo "FREESENSE_VM_DISK=${HOME}/freesense2/disk/work.qcow2"
+          } >> "${GITHUB_ENV}"
+      - name: Build and test the cloud images
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IGNORE_WINDOW: ${{ inputs.ignore_window }}
+          FROM_STAGE: ${{ inputs.from_stage }}
+        run: |
+          set -euo pipefail
+          options=(--work "${FREESENSE2_HOME}/work" --offline)
+          case "${FROM_STAGE}" in
+            optional|cloud|cloud-smoke) options+=(--from "${FROM_STAGE}") ;;
+          esac
+          python3 -B ws/freesense-os-base/scripts/ci/runner.py watch -- ws/freesense-os-base/build/build "${options[@]}" cloud-smoke
+      - name: Record the checksums
+        id: collect
+        run: |
+          set -euo pipefail
+          cat "${FREESENSE2_HOME}/work/out/cloud/SHA256SUMS" >> "${GITHUB_STEP_SUMMARY}"
+          echo "sums_sha256=$(sha256sum "${FREESENSE2_HOME}/work/out/cloud/SHA256SUMS" | cut -d' ' -f1)" >> "${GITHUB_OUTPUT}"
+      # The images are compressed already. upload_iso keeps them a few days; publish only needs the transfer.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.upload_iso || inputs.publish
+        with:
+          name: cloud-images-${{ needs.check.outputs.build_id }}
+          path: |
+            ${{ env.FREESENSE2_HOME }}/work/out/cloud
+            ${{ env.FREESENSE2_HOME }}/work/out/cloud-smoke.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: ${{ inputs.upload_iso && 3 || 1 }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: cloud-results
+          path: |
+            ${{ env.FREESENSE2_HOME }}/work/out/logs/*.log
+            ${{ env.FREESENSE2_HOME }}/work/out/cloud/manifest.json
+            ${{ env.FREESENSE2_HOME }}/work/out/cloud/SHA256SUMS
+            ${{ env.FREESENSE2_HOME }}/work/out/*.json
+            ${{ env.FREESENSE2_HOME }}/work/vm/live.log
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Leave the runner clean
+        if: always()
+        run: |
+          [ ! -f ws/freesense-os-base/scripts/ci/runner.py ] ||
+            python3 -B ws/freesense-os-base/scripts/ci/runner.py clean --home "${HOME}/freesense2"
+          rm -rf ws repos results
+
+  publish:
+    needs: [check, image, cloud]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && inputs.publish && !inputs.nightly
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/v2-publish.yml
+    with:
+      build_id: ${{ needs.check.outputs.build_id }}
+      iso_sha256: ${{ needs.image.outputs.iso_sha256 }}
+      cloud_sums_sha256: ${{ needs.cloud.outputs.sums_sha256 }}

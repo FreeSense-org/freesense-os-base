@@ -119,6 +119,13 @@
 			"unset": ["EAPAKA3GPP2", "BUILTIN", "LIBC", "SMP"],
 			"runtime": ["curl", "ldns", "unbound", "vstr"]
 		},
+		"net/miniupnpd": {
+			"package": "miniupnpd",
+			"why": "the stock package does not check for ports already in use; options as in 1.2 (the port always uses pf)",
+			"set": ["CHECK_PORTINUSE", "IPV6"],
+			"unset": [],
+			"runtime": ["libpfctl"]
+		},
 		"shells/scponly": {
 			"package": "scponly",
 			"why": "the stock package has no chroot shell (scponlyc); options as in 1.2",
@@ -128,7 +135,8 @@
 		}
 	},
 	"build_host": {
-		"packages": ["python3", "git-lite"]
+		"packages": ["python3", "git-lite"],
+		"cloud_packages": ["qemu-tools"]
 	},
 	"php": {
 		"package": "php86",

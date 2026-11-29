@@ -9,6 +9,7 @@ def exercise_dhcp_mappings(page, origin, key, container, docker, evidence=None):
     backup = docker("exec",container,*cli,"backup")
     endpoint = origin + "/api/v1/services/dhcp/lan/mappings"
     site = "/services/dhcp/lan/mappings"
+    commands = origin + "/api/v1/services/dhcp/mappings"
     auth = {"Authorization":"Bearer "+key}
     pool = "page-services-dhcpserver"
     editor = pool+"-editstaticmapping"
@@ -27,21 +28,22 @@ def exercise_dhcp_mappings(page, origin, key, container, docker, evidence=None):
         fill_api_key(page, key)
         page.get_by_role("button",name="Sign in",exact=True).click()
     def write(command, suffix, data):
-        return page.request.put(endpoint+suffix,headers=auth|{"Origin":origin,"X-FreeSense-Command":command},data=data)
+        return page.request.put(commands+suffix,headers=auth|{"Origin":origin,"X-FreeSense-Command":command},data={"interface":"lan"}|data)
     try:
         settings = "page-services-dhcpserver-settings"
         global_url = origin + "/api/v1/services/dhcp/registration"
         grant([settings],"services.dhcp:read")
         login("/services/dhcp/settings")
         expect(page.get_by_text("System domain",exact=True)).to_be_visible()
-        expect(page.get_by_role("button",name="Save registration settings")).to_have_count(0)
+        expect(page.get_by_role("button",name="Save",exact=True)).to_have_count(0)
         assert page.request.get(endpoint,headers=auth).status==403
         grant([settings],"services.dhcp:write")
         login("/services/dhcp/settings")
         page.get_by_label("Enable early DNS registration",exact=True).check()
         before=page.request.get(global_url,headers=auth).json()["data"]
-        with page.expect_response(lambda r:r.url==global_url and r.request.method=="PUT") as registration:
-            page.get_by_role("button",name="Save registration settings").click()
+        # The page has one Save: early registration travels with the server settings.
+        with page.expect_response(lambda r:r.url==origin+"/api/v1/services/dhcp/server-settings" and r.request.method=="PUT") as registration:
+            page.get_by_role("button",name="Save",exact=True).click()
         assert registration.value.status==200,registration.value.text()
         assert page.request.get(global_url,headers=auth).json()["data"]["enabled"] is True
         stale=page.request.put(global_url,headers=auth|{"Origin":origin,"X-FreeSense-Command":"saveDhcpRegistration"},
@@ -55,7 +57,7 @@ def exercise_dhcp_mappings(page, origin, key, container, docker, evidence=None):
         page.get_by_role("link",name="Add static mapping").click()
         submit=page.get_by_role("button",name="Save mapping",exact=True)
         sent=[]
-        page.on("request", lambda r:sent.append(r.method) if r.url.startswith(endpoint) and r.method=="PUT" else None)
+        page.on("request", lambda r:sent.append(r.method) if r.url.startswith(commands) and r.method=="PUT" else None)
         submit.click()
         expect(page.get_by_text("Supply at least one of these two fields.")).to_be_visible()
         for name,value in [("MAC address","02-00-00-00-AB-CD"),("IP address","192.0.2.15"),("Hostname","Office-Print"),
@@ -73,7 +75,7 @@ def exercise_dhcp_mappings(page, origin, key, container, docker, evidence=None):
         page.get_by_label("DNS registration domain",exact=True).fill("Map.Example")
         page.get_by_label("Include Early DNS registration",exact=True).check()
         page.get_by_role("combobox",name="Early DNS registration",exact=True).select_option("enable")
-        with page.expect_response(lambda r:r.url==endpoint and r.request.method=="PUT") as response: submit.click()
+        with page.expect_response(lambda r:r.url==commands and r.request.method=="PUT") as response: submit.click()
         assert response.value.status==200,response.value.text()
         expect(page.get_by_role("cell",name="office-print",exact=True)).to_be_visible()
         draft=page.request.get(endpoint,headers=auth).json()["data"]
@@ -94,7 +96,7 @@ def exercise_dhcp_mappings(page, origin, key, container, docker, evidence=None):
         page.get_by_label("Include MAC address",exact=True).uncheck()
         page.get_by_label("Include Client identifier",exact=True).check()
         page.get_by_label("Client identifier",exact=True).fill("0x010A0B")
-        with page.expect_response(lambda r:r.url==endpoint+"/edit" and r.request.method=="PUT") as edited: submit.click()
+        with page.expect_response(lambda r:r.url==commands+"/edit" and r.request.method=="PUT") as edited: submit.click()
         assert edited.value.status==200,edited.value.text()
         expect(page.get_by_role("cell",name="01:0a:0b",exact=True)).to_be_visible()
         assert write("removeDhcpMapping","/remove",{"revision":draft["revision"],"id":row["id"]}).status==409
