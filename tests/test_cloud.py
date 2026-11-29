@@ -204,6 +204,17 @@ class StageTests(unittest.TestCase):
                 stages.cloud_smoke(context)
 
 
+class ImageRootTests(unittest.TestCase):
+    def test_clearing_the_root_keeps_the_directories_of_the_packages(self):
+        # Without /var/tmp/nginx the WebUI of an image never started.
+        script = (BUILD / "guest/cloud.sh").read_text(encoding="utf-8")
+        removed = [line for line in script.replace("\\\n", " ").splitlines() if line.startswith("rm -rf")]
+        for kept in ('"$root"/var/tmp/*', '"$root/var/db/entropy"'):
+            self.assertFalse(any(kept in line for line in removed), kept)
+        self.assertIn('find "$root/var/tmp" "$root/var/db/entropy" ! -type d -delete', script)
+        self.assertIn("into query '%D'", script)
+
+
 class SmokeTests(unittest.TestCase):
     def test_the_cases_cover_both_file_systems_firmwares_agent_states_and_one_card(self):
         two = [case for case in smoke_cloud.CASES if case.cards == 2]
@@ -244,6 +255,18 @@ class SmokeTests(unittest.TestCase):
         self.assertLess(two.index(smoke_cloud.LAN_MAC), two.index(smoke_cloud.WAN_MAC))
         self.assertEqual(1, two.count("to: default"))
         self.assertNotIn(smoke_cloud.LAN_MAC, smoke_cloud.network_config(1))
+
+    def test_only_a_static_wan_has_a_default_route_to_forward_over(self):
+        # QEMU's DHCP server names no router on a restricted network.
+        static = smoke_cloud.network_config(2, True)
+        self.assertIn("addresses: [10.0.2.15/24]", static)
+        self.assertNotIn("dhcp4", static)
+        self.assertIn("dhcp4: true", smoke_cloud.network_config(2))
+        self.assertEqual({True, False}, {case.static_wan for case in smoke_cloud.CASES if not case.proxmox})
+        for case in smoke_cloud.CASES:
+            script = smoke_cloud.checks_script(case, "smoke-1")
+            self.assertEqual(case.static_wan, "ok forwarding" in script, case.name)
+            self.assertEqual(case.static_wan, "ok default-route" in script, case.name)
 
     def test_the_checks_report_each_failure_and_must_finish(self):
         script = smoke_cloud.checks_script(smoke_cloud.CASES[0], "smoke-1")

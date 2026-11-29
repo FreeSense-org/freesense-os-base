@@ -49,7 +49,7 @@ into install -y -r FreeSense "$@"
 
 for file in boot/loader.efi boot/pmbr boot/gptboot boot/gptzfsboot boot/kernel/kernel boot/kernel/zfs.ko sbin/growfs etc/rc.d/growfs \
 	usr/local/bin/cloud-init usr/local/etc/rc.d/cloudinitlocal usr/local/etc/rc.d/freesense_cloud usr/local/sbin/freesense-cloud \
-	etc/rc.initial \
+	usr/local/etc/rc.d/freesense_cloud_media usr/local/etc/rc.d/freesense_cloud_late etc/rc.initial \
 	usr/local/FreeSense/lib/Installer/CloudImage.php usr/local/bin/qemu-ga usr/local/etc/rc.d/qemu-guest-agent \
 	usr/local/etc/rc.conf.d/qemu_guest_agent/50-freesense.conf usr/local/etc/rc.d/vmware-guestd etc/ttys etc/master.passwd; do
 	[ -f "$root/$file" ] || die "the installed packages have no /$file"
@@ -71,10 +71,15 @@ into query '%n %v' | sort > "$pkg_list"
 umount "$root/dev"
 
 echo "build/cloud: clearing what belongs to one machine"
-mkdir -p "$root/var/cache/pkg" "$root/var/tmp"
+mkdir -p "$root/var/cache/pkg" "$root/var/tmp" "$root/var/db/entropy"
 chflags -R noschg "$root/var/cache/pkg" "$root/tmp" "$root/var/tmp"
-rm -rf "$root"/var/cache/pkg/* "$root/var/db/pkg/repos" "$root"/tmp/* "$root"/var/tmp/* "$root/var/lib/cloud" \
-	"$root/var/db/cloud-init" "$root/var/db/entropy" "$root"/var/db/dhclient* "$root/root/.ssh" "$root/root/.history"
+rm -rf "$root"/var/cache/pkg/* "$root/var/db/pkg/repos" "$root"/tmp/* "$root/var/lib/cloud" \
+	"$root/var/db/cloud-init" "$root"/var/db/dhclient* "$root/root/.ssh" "$root/root/.history"
+# Files only: packages own directories below these, and nginx does not start without its /var/tmp/nginx.
+find "$root/var/tmp" "$root/var/db/entropy" ! -type d -delete
+# shellcheck disable=SC2016 # pkg's format, not shell
+missing=$(into query '%D' | while read -r directory; do [ -z "$directory" ] || [ -d "$root$directory" ] || echo "$directory"; done)
+[ -z "$missing" ] || die "the image root has lost package directories: $missing"
 rm -f "$root/etc/hostid" "$root/etc/machine-id" "$root/var/db/hostid" "$root/boot/entropy" "$root/entropy" "$root"/etc/ssh/ssh_host_*
 [ ! -d "$root/var/log" ] || find "$root/var/log" -type f -delete
 for path in etc/hostid etc/machine-id var/db/hostid boot/entropy var/lib/cloud root/.ssh cf/conf/freesense/config.xml; do
@@ -121,6 +126,10 @@ for filesystem in ufs zfs; do
 	for directory in dev etc tmp var; do
 		[ -d "$mnt/$directory" ] || die "the $filesystem disk has no /$directory"
 	done
+	# As in 1.2: the temporary directories are open to every account, and the main log exists before syslog starts.
+	mkdir -p "$mnt/var/tmp" "$mnt/var/log"
+	chmod 1777 "$mnt/tmp" "$mnt/var/tmp"
+	: > "$mnt/var/log/messages"
 	sh -eux "$work/finalize.sh"
 	sync
 	sh -eux "$work/teardown.sh"

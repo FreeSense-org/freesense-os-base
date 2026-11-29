@@ -62,12 +62,15 @@ class Case:
     second_boot: bool = False
     # Network config version 1 as Proxmox's Cloud-Init drive writes it, instead of version 2.
     proxmox: bool = False
+    # A WAN with a static address and gateway. Only these cases have a default route: QEMU's DHCP server names no router
+    # on a restricted network, and without a default route the System does not forward.
+    static_wan: bool = False
 
 
 CASES = (
     Case("bios-ufs-qcow2-agent", "ufs", "qcow2", False, agent=True, second_boot=True),
-    Case("uefi-ufs-vmdk", "ufs", "vmdk", True, disk="sata"),
-    Case("bios-zfs-raw", "zfs", "raw", False, disk="sata"),
+    Case("uefi-ufs-vmdk", "ufs", "vmdk", True, disk="sata", static_wan=True),
+    Case("bios-zfs-raw", "zfs", "raw", False, disk="sata", static_wan=True),
     Case("uefi-zfs-qcow2-agent", "zfs", "qcow2", True, agent=True, proxmox=True),
     Case("uefi-ufs-raw-one-card", "ufs", "raw", True, cards=1, proxmox=True),
 )
@@ -106,9 +109,10 @@ def user_data(public_key: str, proxmox: bool = False) -> str:
             + (PROXMOX_USER_DATA if proxmox else ""))
 
 
-def network_config(cards: int) -> str:
+def network_config(cards: int, static_wan: bool = False) -> str:
     """Network config version 2. The LAN comes first, so that the default route alone must make the other card the WAN."""
-    wan = (f"  uplink:\n    match:\n      macaddress: \"{WAN_MAC}\"\n    dhcp4: true\n"
+    address = f"    addresses: [{WAN_ADDRESS}/24]\n" if static_wan else "    dhcp4: true\n"
+    wan = (f"  uplink:\n    match:\n      macaddress: \"{WAN_MAC}\"\n{address}"
            f"    nameservers:\n      addresses: [{WAN_DNS}]\n    routes:\n      - to: default\n        via: 10.0.2.2\n")
     if cards == 1:
         return "version: 2\nethernets:\n" + wan
@@ -276,7 +280,6 @@ def checks_script(case: Case, instance: str) -> str:
         "host-id-made": "test -s /etc/hostid",
         "first-boot-done": "test ! -e /firstboot",
         "packet-filter": "pfctl -si | grep -q 'Status: Enabled'",
-        "forwarding": "[ \"$(sysctl -n net.inet.ip.forwarding)\" = 1 ]",
         "resolver": "sockstat -46l | grep -q 'unbound.*:53 '",
         "disk-recovered": "! gpart show | grep -q CORRUPT",
         "root-grown": (f"[ \"$(zpool list -Hp -o size zroot)\" -gt $(({wanted} * 1073741824)) ]" if zfs else
@@ -286,6 +289,9 @@ def checks_script(case: Case, instance: str) -> str:
         "qemu-agent": "pgrep -q qemu-ga" if case.agent else "! pgrep -q qemu-ga",
         "vmware-tools-off": "! pgrep -q vmtoolsd",
     }
+    if case.static_wan:
+        checks["forwarding"] = "[ \"$(sysctl -n net.inet.ip.forwarding)\" = 1 ]"
+        checks["default-route"] = "route -n get default | grep -q 'gateway: 10[.]0[.]2[.]2'"
     if case.cards == 1:
         del checks["lan-address"]
         checks["roles"] = configured('count(/freesense/interfaces/*)=1 and /freesense/interfaces/wan/if="vtnet0" '
@@ -501,7 +507,8 @@ def run_case(case: Case, images: Path, directory: Path, log: Path) -> None:
     instance = "smoke-" + secrets.token_hex(6)
     cidata = seed(directory, {"user-data": user_data(key.with_suffix(".pub").read_text(encoding="ascii").strip(), case.proxmox),
                               "meta-data": meta_data(instance),
-                              "network-config": proxmox_network_config(case.cards) if case.proxmox else network_config(case.cards)})
+                              "network-config": proxmox_network_config(case.cards) if case.proxmox
+                              else network_config(case.cards, case.static_wan)})
     code, store = None, None
     if case.uefi:
         code, variables = vm.firmware()
