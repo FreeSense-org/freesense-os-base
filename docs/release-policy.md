@@ -148,6 +148,26 @@ reuse after a build has started. The normal candidate, VM test and seal sequence
 still applies (R3). Changing orchestration documentation alone is not a changed
 build input; changing scripts or configuration that affect the build is.
 
+## The experimental 2.0 line
+
+2.0 (branch `2.0`) is not a release line yet. Until it is, this is all it may
+publish:
+
+- Experimental installer ISO and cloud images, with their checksums, manifest,
+  change list and completion marker, under `v2/releases/devel/<build_id>/` of
+  the downloads bucket only.
+- Uploaded only by the 2.0 workflow (`v2-build.yml` calling `v2-publish.yml` on
+  the branch `2.0`), on an explicit manual dispatch that asks for publication,
+  after its build and smoke tests passed. Never from the nightly start, and
+  never by hand (R7).
+- Never listed as a release: no tag, release document, website or download page
+  entry, and no support. R6 applies to the dispatch.
+- No channel and no package repository. Both need a release signing key and a
+  change to this section first; the broker's `v2-package-writer` role is not to
+  be used before then.
+
+Nothing in `v1/`, the 1.x channels or the 1.x pipeline changes for 2.0.
+
 ## Enforcement
 
 | Layer | Where | What it stops |
