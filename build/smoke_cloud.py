@@ -171,7 +171,7 @@ def arguments(case: Case, disk: Path, cidata: Path, ports: dict, store: Path | N
         command += ["-drive", f"if=pflash,format=raw,readonly=on,file={firmware}", "-drive", f"if=pflash,format=raw,file={store}"]
     device = "virtio-blk-pci" if case.disk == "virtio" else "ide-hd"
     command += ["-drive", f"if=none,id=disk,format=qcow2,file={disk}", "-device", f"{device},drive=disk,bootindex=1",
-                "-drive", f"if=none,id=seed,media=cdrom,format=raw,readonly=on,file={cidata}", "-device", "ide-cd,drive=seed"]
+                "-drive", f"if=none,id=seed,media=cdrom,format=raw,readonly=on,file={cidata}", "-device", "ide-cd,drive=seed,bus=ide.2"]
     # restrict=on: the guest reaches nothing; only the forwarded ports below go in.
     forward = "".join(f",hostfwd=tcp:127.0.0.1:{ports[name]}-{WAN_ADDRESS}:{port}"
                       for name, port in (("wan-ssh", 22), ("wan-https", 443)))
