@@ -114,6 +114,13 @@ for filesystem in ufs zfs; do
 	rm -f "$work/copy.failed"
 	{ tar -cf - -C "$root" --exclude './dev/*' . || : > "$work/copy.failed"; } | tar -xpf - -C "$mnt"
 	[ ! -e "$work/copy.failed" ] || die "copying the root to the $filesystem disk failed"
+	# The pattern above drops the directory itself too, and a root without /dev cannot be booted: the kernel moves
+	# devfs there. It is made here, and the other directories a boot needs are checked while the disk is mounted.
+	mkdir -p "$mnt/dev"
+	chmod 0555 "$mnt/dev"
+	for directory in dev etc tmp var; do
+		[ -d "$mnt/$directory" ] || die "the $filesystem disk has no /$directory"
+	done
 	sh -eux "$work/finalize.sh"
 	sync
 	sh -eux "$work/teardown.sh"
