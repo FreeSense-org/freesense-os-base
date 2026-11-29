@@ -222,7 +222,7 @@ function harness(keys = [publicJwk]) {
   });
 }
 
-async function request(role, claims = claimsFor(role), tokenOptions) {
+async function request(role, claims = claimsFor(role), tokenOptions, environment = env) {
   const bearer = await tokenFor(claims, tokenOptions);
   return harness().fetch(
     new Request("https://broker.example/v1/credentials", {
@@ -236,7 +236,7 @@ async function request(role, claims = claimsFor(role), tokenOptions) {
         role,
       }),
     }),
-    env,
+    environment,
   );
 }
 
@@ -934,5 +934,204 @@ describe("identity boundaries", () => {
       key: other.privateKey,
     });
     assert.equal(response.status, 401);
+  });
+});
+
+describe("2.0 publisher identity", () => {
+  const PKG2_BUCKET = "freesense-pkg2";
+  const v2Env = Object.freeze({ ...env, R2_PKG2_BUCKET: PKG2_BUCKET });
+  const v2Roles = ["v2-package-writer", "v2-download-writer"];
+  const v1Roles = Object.keys(protocol.roles).filter((role) => !v2Roles.includes(role));
+  const V2_REF = "refs/heads/2.0";
+
+  const v2Claims = (overrides = {}) => claimsFor("coordinator", {
+    ref: V2_REF,
+    environment: "publish-2.0",
+    event_name: "workflow_dispatch",
+    workflow_ref: protocol.workflows.v2Build,
+    job_workflow_ref: protocol.workflows.v2Publish,
+    job_workflow_sha: "b".repeat(40),
+    ...overrides,
+  });
+  const onMain = (workflow) => workflow.replace("@refs/heads/2.0", "@refs/heads/main");
+  const on20 = (workflow) => workflow.replace("@refs/heads/main", "@refs/heads/2.0");
+
+  async function denied(role, claims, label) {
+    const response = await request(role, claims, undefined, v2Env);
+    assert.equal(response.status, 403, `${role}: ${label}`);
+    assert.deepEqual(await response.json(), { error: "access_denied" });
+  }
+
+  it("pins the two workflow identities to the 2.0 branch", () => {
+    const base = `${protocol.githubRepository}/.github/workflows`;
+    assert.equal(protocol.workflows.v2Build, `${base}/v2-build.yml@refs/heads/2.0`);
+    assert.equal(protocol.workflows.v2Publish, `${base}/v2-publish.yml@refs/heads/2.0`);
+  });
+
+  for (const [role, bucket, prefixes, objects] of [
+    ["v2-package-writer", PKG2_BUCKET, ["v2/repositories/"], ["v2/channels/devel.json"]],
+    ["v2-download-writer", DOWNLOAD_BUCKET, ["v2/releases/devel/"], []],
+  ]) {
+    it(`issues only the ${role} scope`, async () => {
+      const response = await request(role, v2Claims(), undefined, v2Env);
+      assert.equal(response.status, 200);
+      const body = await response.json();
+      assert.deepEqual(Object.keys(body).sort(), contract.response_fields);
+      assert.equal(body.bucket, bucket);
+      assert.equal(body.prefix, contract.role_prefixes[role]);
+      const session = decodeSession(body.session_token);
+      assert.equal(session.bucket, bucket);
+      assert.deepEqual(session.paths, { prefixPaths: prefixes, objectPaths: objects });
+      assert.deepEqual(session.actions, ["GetObject", "HeadObject", "PutObject"]);
+      assert.equal(session.exp - session.iat, 1800);
+    });
+  }
+
+  it("refuses every other identity", async () => {
+    const cases = [
+      ["main ref", { ref: "refs/heads/main" }],
+      ["other branch", { ref: "refs/heads/2.0-test" }],
+      ["tag named 2.0", { ref: "refs/tags/2.0", ref_type: "tag" }],
+      ["tag ref type", { ref_type: "tag" }],
+      ["unprotected ref", { ref_protected: "false" }],
+      ["self-hosted runner", { runner_environment: "self-hosted" }],
+      ["signing environment", { environment: "signing-2.0" }],
+      ["1.x publisher environment", { environment: "channel-publisher" }],
+      ["build environment", { environment: "build" }],
+      ["subject of another environment", {
+        sub: `${protocol.githubSubjectPrefix}:environment:channel-publisher`,
+      }],
+      ["subject of the branch", { sub: `${protocol.githubSubjectPrefix}:ref:${V2_REF}` }],
+      ["schedule", { event_name: "schedule" }],
+      ["push", { event_name: "push" }],
+      ["pull request", { event_name: "pull_request" }],
+      ["workflow_run", { event_name: "workflow_run" }],
+      ["a job of the build workflow itself", {
+        job_workflow_ref: protocol.workflows.v2Build,
+      }],
+      ["no job workflow claim", {
+        job_workflow_ref: undefined,
+        job_workflow_sha: undefined,
+      }],
+      ["publish file from main", {
+        job_workflow_ref: onMain(protocol.workflows.v2Publish),
+      }],
+      ["other revision of the publish file", { job_workflow_sha: "c".repeat(40) }],
+      ["the dispatch stub on main", {
+        workflow_ref: onMain(protocol.workflows.v2Build),
+      }],
+      ["publish file dispatched directly", {
+        workflow_ref: protocol.workflows.v2Publish,
+      }],
+      ["another 2.0 workflow as caller", {
+        workflow_ref: on20(protocol.workflows.release),
+      }],
+      ["another 2.0 reusable workflow", {
+        job_workflow_ref: on20(protocol.workflows.runnerBuild),
+      }],
+      ["other repository", { repository: "FreeSense-org/freesense" }],
+      ["other repository id", { repository_id: "9" }],
+      ["other owner id", { repository_owner_id: "9" }],
+      ["private repository", { repository_visibility: "private" }],
+    ];
+    for (const role of v2Roles) {
+      for (const [label, overrides] of cases) {
+        await denied(role, v2Claims(overrides), label);
+      }
+    }
+  });
+
+  it("keeps the 2.0 roles unreachable from main", async () => {
+    for (const role of v2Roles) {
+      await denied(role, v2Claims({
+        ref: "refs/heads/main",
+        workflow_ref: onMain(protocol.workflows.v2Build),
+        job_workflow_ref: onMain(protocol.workflows.v2Publish),
+      }), "2.0 files run on main");
+      for (const v1Role of v1Roles) {
+        await denied(role, claimsFor(v1Role), `identity of ${v1Role}`);
+        await denied(role, claimsFor(v1Role, { environment: "publish-2.0" }),
+          `identity of ${v1Role} in publish-2.0`);
+      }
+    }
+  });
+
+  it("keeps every 1.x role unreachable from refs/heads/2.0", async () => {
+    assert.equal(v1Roles.length, 14);
+    for (const role of v1Roles) {
+      const original = claimsFor(role);
+      // The identity accepted on main, moved to the 2.0 branch: the ref alone,
+      // then with its workflow files taken from that branch too.
+      await denied(role, { ...original, ref: V2_REF }, "ref only");
+      await denied(role, {
+        ...original,
+        ref: V2_REF,
+        workflow_ref: on20(original.workflow_ref),
+        job_workflow_ref: on20(original.job_workflow_ref),
+      }, "workflows from 2.0");
+      await denied(role, v2Claims(), "the 2.0 publisher");
+      await denied(role, v2Claims({ environment: original.environment }),
+        "the 2.0 publisher in the role's environment");
+    }
+  });
+
+  it("leaves the 1.x role definitions bound to main and v1", () => {
+    for (const role of v1Roles) {
+      const definition = protocol.roles[role];
+      assert.equal(definition.ref, undefined, role);
+      assert.equal(definition.prefix, undefined, role);
+      assert.ok(!definition.environments.includes("publish-2.0"), role);
+      assert.notEqual(definition.bucket, "packages2", role);
+      const claims = claimsFor(role);
+      for (const kind of ["paths", "prefixPaths", "objectPaths"]) {
+        for (const path of definition[kind]?.(claims) ?? []) {
+          assert.ok(path.startsWith("v1/"), `${role} ${path}`);
+        }
+      }
+    }
+  });
+
+  it("issues identical 1.x credentials whatever R2_PKG2_BUCKET holds", async () => {
+    const values = [undefined, "", "  ", "x", "bad/name", 7, BUCKET, DOWNLOAD_BUCKET,
+      PKG2_BUCKET];
+    for (const role of v1Roles) {
+      const expected = await (await request(role)).json();
+      assert.equal(expected.prefix, "v1", role);
+      for (const value of values) {
+        const response = await request(role, claimsFor(role), undefined, {
+          ...env, R2_PKG2_BUCKET: value,
+        });
+        assert.equal(response.status, 200, `${role} ${value}`);
+        assert.deepEqual(await response.json(), expected);
+      }
+    }
+  });
+
+  it("disables only the 2.0 package role without a usable bucket", async () => {
+    for (const value of [undefined, "", "bad/name", 7, BUCKET, DOWNLOAD_BUCKET]) {
+      const environment = { ...env, R2_PKG2_BUCKET: value };
+      const packages = await request("v2-package-writer", v2Claims(), undefined, environment);
+      assert.equal(packages.status, 503, String(value));
+      assert.deepEqual(await packages.json(), { error: "broker_unavailable" });
+      const downloads = await request("v2-download-writer", v2Claims(), undefined, environment);
+      assert.equal(downloads.status, 200, String(value));
+      const health = await harness().fetch(
+        new Request("https://broker.example/healthz"), environment,
+      );
+      assert.equal(health.status, 200, String(value));
+      // The identity is judged first: a stranger learns nothing about settings.
+      const stranger = await request("v2-package-writer",
+        v2Claims({ ref: "refs/heads/main" }), undefined, environment);
+      assert.equal(stranger.status, 403);
+    }
+  });
+
+  it("deploys with its own bucket for 2.0 packages", () => {
+    const wrangler = JSON.parse(
+      readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8"),
+    );
+    assert.equal(wrangler.vars.R2_BUCKET, "freesense-pkg");
+    assert.equal(wrangler.vars.R2_DOWNLOAD_BUCKET, "freesense-downloads");
+    assert.equal(wrangler.vars.R2_PKG2_BUCKET, "freesense-pkg2");
   });
 });

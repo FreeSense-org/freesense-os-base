@@ -18,6 +18,10 @@
     "session_token"
   ],
   "prefix": "v1",
+  "role_prefixes": {
+    "v2-download-writer": "v2",
+    "v2-package-writer": "v2"
+  },
   "region": "auto",
   "default_minimum_validity_seconds": 300,
   "maximum_validity_seconds": 86400,
@@ -35,6 +39,8 @@
     "retention-build-reader",
     "retention-download-deleter",
     "retention-download-reader",
-    "retention-state-writer"
+    "retention-state-writer",
+    "v2-download-writer",
+    "v2-package-writer"
   ]
 }

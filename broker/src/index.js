@@ -10,6 +10,10 @@ const GITHUB_AUDIENCE = "https://r2-credentials.freesense.org";
 const MAIN_REF = "refs/heads/main";
 const R2_PREFIX = "v1";
 const REGION = "auto";
+// The experimental 2.0 line publishes from its own branch, into its own object
+// prefix. Everything else stays bound to MAIN_REF and R2_PREFIX.
+const V2_REF = "refs/heads/2.0";
+const V2_PREFIX = "v2";
 
 const SYSTEM_WORKFLOW =
   `${GITHUB_REPOSITORY}/.github/workflows/system.yml@${MAIN_REF}`;
@@ -49,6 +53,10 @@ const RETENTION_WORKFLOW =
   `${GITHUB_REPOSITORY}/.github/workflows/retention.yml@${MAIN_REF}`;
 const MIRROR_WORKFLOW =
   `${GITHUB_REPOSITORY}/.github/workflows/mirror.yml@${MAIN_REF}`;
+const V2_BUILD_WORKFLOW =
+  `${GITHUB_REPOSITORY}/.github/workflows/v2-build.yml@${V2_REF}`;
+const V2_PUBLISH_WORKFLOW =
+  `${GITHUB_REPOSITORY}/.github/workflows/v2-publish.yml@${V2_REF}`;
 
 const REQUEST_SCHEMA = "fsbuild.credential-request/v1";
 const RESPONSE_SCHEMA = "fsbuild.temporary-r2-credentials/v1";
@@ -261,6 +269,37 @@ const ROLE_DEFINITIONS = Object.freeze({
       ];
     },
   },
+  // The 2.0 publisher. A role without `ref` and `prefix` is a 1.x role, bound
+  // to MAIN_REF and R2_PREFIX. R2 cannot make a session create-only, so the
+  // publisher uploads everything but the channel document with a conditional
+  // PUT. Neither role can list, delete, copy or upload multipart.
+  "v2-package-writer": {
+    ref: V2_REF,
+    prefix: V2_PREFIX,
+    environments: ["publish-2.0"],
+    workflow: "publish-2.0",
+    bucket: "packages2",
+    actions: ["GetObject", "HeadObject", "PutObject"],
+    ttlSeconds: 30 * 60,
+    prefixPaths() {
+      return [`${V2_PREFIX}/repositories/`];
+    },
+    objectPaths() {
+      return [`${V2_PREFIX}/channels/devel.json`];
+    },
+  },
+  "v2-download-writer": {
+    ref: V2_REF,
+    prefix: V2_PREFIX,
+    environments: ["publish-2.0"],
+    workflow: "publish-2.0",
+    bucket: "downloads",
+    actions: ["GetObject", "HeadObject", "PutObject"],
+    ttlSeconds: 30 * 60,
+    paths() {
+      return [`${V2_PREFIX}/releases/devel/`];
+    },
+  },
 });
 
 const REQUIRED_CONFIGURATION = Object.freeze([
@@ -410,6 +449,15 @@ function readConfiguration(env) {
     endpointHost: endpoint.host,
     buildBucket: env.R2_BUCKET,
     downloadBucket: env.R2_DOWNLOAD_BUCKET,
+    // Deliberately not part of REQUIRED_CONFIGURATION: a missing or wrong
+    // value disables the 2.0 package role only, never 1.x or the health check.
+    packages2Bucket:
+      isNonemptyString(env.R2_PKG2_BUCKET) &&
+      bucketPattern.test(env.R2_PKG2_BUCKET) &&
+      env.R2_PKG2_BUCKET !== env.R2_BUCKET &&
+      env.R2_PKG2_BUCKET !== env.R2_DOWNLOAD_BUCKET
+        ? env.R2_PKG2_BUCKET
+        : undefined,
     deploymentId: env.BROKER_DEPLOYMENT_ID,
     parent: {
       accessKeyId: env.R2_PARENT_ACCESS_KEY_ID,
@@ -683,6 +731,19 @@ function artifactWorkflow(claims) {
   );
 }
 
+// Only the reusable publish file, called by a manually dispatched 2.0 build of
+// the same commit. A job written in the build workflow itself has that
+// workflow as its job_workflow_ref and gets nothing.
+function v2PublishWorkflow(claims) {
+  return (
+    claims.workflow_ref === V2_BUILD_WORKFLOW &&
+    claims.job_workflow_ref === V2_PUBLISH_WORKFLOW &&
+    claims.event_name === "workflow_dispatch" &&
+    SHA_PATTERN.test(claims.job_workflow_sha ?? "") &&
+    claims.job_workflow_sha === claims.workflow_sha
+  );
+}
+
 function authorizedWorkflow(claims, kind) {
   switch (kind) {
     case "coordinator":
@@ -717,6 +778,8 @@ function authorizedWorkflow(claims, kind) {
       ]);
     case "mirror":
       return directWorkflow(claims, MIRROR_WORKFLOW, ["workflow_dispatch"]);
+    case "publish-2.0":
+      return v2PublishWorkflow(claims);
     default:
       return false;
   }
@@ -734,7 +797,7 @@ function authorizeRole(claims, role) {
     claims.repository_id !== GITHUB_REPOSITORY_ID ||
     claims.repository_owner_id !== GITHUB_REPOSITORY_OWNER_ID ||
     claims.repository_visibility !== "public" ||
-    claims.ref !== MAIN_REF ||
+    claims.ref !== (definition.ref ?? MAIN_REF) ||
     claims.ref_type !== "branch" ||
     claims.ref_protected !== "true" ||
     !expectedRunners.includes(claims.runner_environment) ||
@@ -755,6 +818,7 @@ function authorizeRole(claims, role) {
     (definition.pathKind === "object" ? paths : []);
   return {
     bucket: definition.bucket ?? "build",
+    prefix: definition.prefix ?? R2_PREFIX,
     actions: [...definition.actions],
     prefixPaths,
     objectPaths,
@@ -903,9 +967,14 @@ async function createR2Credentials(configuration, policy, now) {
   const nowSeconds = Math.floor(now() / 1000);
   const expiresAt = nowSeconds + policy.ttlSeconds;
   const parent = configuration.parent;
-  const bucket = policy.bucket === "downloads"
-    ? configuration.downloadBucket
-    : configuration.buildBucket;
+  const bucket = {
+    build: configuration.buildBucket,
+    downloads: configuration.downloadBucket,
+    packages2: configuration.packages2Bucket,
+  }[policy.bucket];
+  if (bucket === undefined) {
+    throw new BrokerError(503, "broker_unavailable");
+  }
   const header = {
     alg: "HS256",
     typ: "JWT",
@@ -947,7 +1016,7 @@ async function createR2Credentials(configuration, policy, now) {
     endpoint: configuration.endpoint,
     region: REGION,
     bucket,
-    prefix: R2_PREFIX,
+    prefix: policy.prefix,
     expires_at: new Date(expiresAt * 1000).toISOString(),
   };
 }
@@ -1043,6 +1112,7 @@ export const protocol = Object.freeze({
   requestSchema: REQUEST_SCHEMA,
   responseSchema: RESPONSE_SCHEMA,
   r2Prefix: R2_PREFIX,
+  v2Prefix: V2_PREFIX,
   region: REGION,
   roles: ROLE_DEFINITIONS,
   workflows: Object.freeze({
@@ -1061,6 +1131,8 @@ export const protocol = Object.freeze({
     release: RELEASE_WORKFLOW,
     broker: BROKER_WORKFLOW,
     retention: RETENTION_WORKFLOW,
+    v2Build: V2_BUILD_WORKFLOW,
+    v2Publish: V2_PUBLISH_WORKFLOW,
   }),
 });
 

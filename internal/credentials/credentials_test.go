@@ -21,16 +21,17 @@ import (
 
 func TestGoClientMatchesSharedBrokerProtocolContract(t *testing.T) {
 	var contract struct {
-		SchemaVersion                 string   `json:"schema_version"`
-		RequestSchema                 string   `json:"request_schema"`
-		RequestFields                 []string `json:"request_fields"`
-		ResponseSchema                string   `json:"response_schema"`
-		ResponseFields                []string `json:"response_fields"`
-		Prefix                        string   `json:"prefix"`
-		Region                        string   `json:"region"`
-		DefaultMinimumValiditySeconds int64    `json:"default_minimum_validity_seconds"`
-		MaximumValiditySeconds        int64    `json:"maximum_validity_seconds"`
-		Roles                         []string `json:"roles"`
+		SchemaVersion                 string            `json:"schema_version"`
+		RequestSchema                 string            `json:"request_schema"`
+		RequestFields                 []string          `json:"request_fields"`
+		ResponseSchema                string            `json:"response_schema"`
+		ResponseFields                []string          `json:"response_fields"`
+		Prefix                        string            `json:"prefix"`
+		RolePrefixes                  map[string]string `json:"role_prefixes"`
+		Region                        string            `json:"region"`
+		DefaultMinimumValiditySeconds int64             `json:"default_minimum_validity_seconds"`
+		MaximumValiditySeconds        int64             `json:"maximum_validity_seconds"`
+		Roles                         []string          `json:"roles"`
 	}
 	data, err := os.ReadFile(filepath.Join("..", "..", "broker", "protocol-contract.json"))
 	if err != nil {
@@ -58,6 +59,11 @@ func TestGoClientMatchesSharedBrokerProtocolContract(t *testing.T) {
 	}
 	if len(contract.Roles) == 0 || !sort.StringsAreSorted(contract.Roles) {
 		t.Fatalf("shared broker roles must be nonempty and sorted: %v", contract.Roles)
+	}
+	// Only the 2.0 publisher roles leave the default prefix.
+	want := map[string]string{"v2-download-writer": "v2", "v2-package-writer": "v2"}
+	if !reflect.DeepEqual(contract.RolePrefixes, want) {
+		t.Fatalf("shared broker role prefixes = %v, want %v", contract.RolePrefixes, want)
 	}
 }
 
