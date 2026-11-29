@@ -2,6 +2,7 @@
 from xml.etree import ElementTree
 from browser_shell import fill_api_key
 from playwright.sync_api import expect
+from browser_shell import list_button, record_action, rules_ready
 
 
 def exercise_one_to_one(page, origin, key, container, docker, evidence=None):
@@ -43,6 +44,7 @@ def exercise_one_to_one(page, origin, key, container, docker, evidence=None):
         sign_in(["page-firewall-nat-1-1-edit"])
         assert page.request.get(endpoint, headers=auth).status == 403
         expect(page.get_by_role("heading", name="Mappings", exact=True)).to_have_count(0)
+        list_button(page, "Add mapping")
         inside = page.get_by_label("Internal IP or subnet", exact=True)
         outside = page.get_by_label("External subnet IP", exact=True)
         # Read only this test configuration's assigned LAN. Use an aligned block within it.
@@ -66,8 +68,8 @@ def exercise_one_to_one(page, origin, key, container, docker, evidence=None):
         table = page.get_by_role("table")
         expect(table).to_contain_text("203.0.113.16/30")
         old = page.request.get(endpoint, headers=auth).json()["data"]
-        picker = page.get_by_role("combobox", name="Select 1:1 mapping", exact=True)
-        picker.select_option(first)
+        rules_ready(page)
+        record_action(page, first, "Edit").click()
         page.get_by_label("Destination", exact=True).fill("any")
         submit("Save mapping", "/edit")
         expect(page.locator("#feedback")).to_have_text("1:1 mapping saved.")
@@ -75,15 +77,15 @@ def exercise_one_to_one(page, origin, key, container, docker, evidence=None):
         assert current["mappings"][0]["destination"] == "any"
         headers = auth | {"X-FreeSense-Command":"manageOneToOne"}
         assert page.request.put(endpoint + "/manage", headers=headers, data={"revision":old["revision"],"id":first,"operation":"remove"}).status == 409
-        picker.select_option(first)
+        rules_ready(page)
         if evidence:
             page.screenshot(path=str(evidence / "one-to-one.png"), full_page=True)
         sign_in(["page-firewall-nat-1-1"])
         expect(page.get_by_role("button", name="Create mapping")).to_have_count(0)
-        picker.select_option(first)
-        page.get_by_role("combobox", name="Mapping action", exact=True).select_option("disable")
         page.once("dialog", lambda dialog: dialog.accept())
-        submit("Update mapping", "/manage")
+        with page.expect_response(lambda r: r.url == endpoint + "/manage" and r.request.method == "PUT") as managed:
+            record_action(page, first, "Disable").click()
+        assert managed.value.status == 200
         current = page.request.get(endpoint, headers=auth).json()["data"]
         assert current["mappings"][0]["enabled"] is False
         assert page.request.put(endpoint + "/create", headers=create_headers, data=invalid | {"revision":current["revision"]}).status == 403

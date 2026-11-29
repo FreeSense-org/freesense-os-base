@@ -4,6 +4,7 @@ import json
 from xml.etree import ElementTree
 
 from browser_shell import fill_api_key
+from browser_shell import add_rule, import_dialog, open_rule, save_rule
 from playwright.sync_api import expect
 
 
@@ -63,7 +64,7 @@ def exercise_local_rules(page, origin, credential, container, docker, evidence=N
         assert seed.status == 200
         unchanged = read()["rules"][0]
         sign_in()
-        save = page.get_by_role("button", name="Save rules", exact=True)
+        save = save_rule(page)
         approve = r"""
         require '/check/prefix/FreeSense/autoload.php';
         $store = new FreeSense\Config\ConfigurationStore('/check/config');
@@ -86,8 +87,8 @@ def exercise_local_rules(page, origin, credential, container, docker, evidence=N
         group_id, choice = next(iter(read()["routing_groups"].items()))
         assert choice == {"name": "ApprovedSite", "family": "inet"}
         sign_in()
-        first_rule = page.get_by_role("group", name="Rule 1", exact=True)
-        first_rule.get_by_text("Policy routing", exact=True).click()
+        first_rule = open_rule(page, 1)
+        first_rule.get_by_text("Advanced Options", exact=True).click()
         gateway = first_rule.get_by_role("combobox", name="Gateway or group", exact=True)
         family = first_rule.get_by_role("combobox", name="Address family", exact=True)
         family.select_option("inet6")
@@ -100,6 +101,7 @@ def exercise_local_rules(page, origin, credential, container, docker, evidence=N
         reply = submit(save)
         assert reply.status == 200, reply.text()
         assert read()["rules"][0]["gateway_unavailable"] == "skip"
+        open_rule(page, 1)
         expect(gateway).to_have_value(group_id)
         gateway.select_option("")
         reply = submit(save)
@@ -109,7 +111,8 @@ def exercise_local_rules(page, origin, credential, container, docker, evidence=N
         direct_id, target = next((identifier, target) for identifier, target in read()["routing_gateways"].items()
                                  if target["name"] == "LanGateway")
         assert target["family"] == "inet"
-        first_rule.get_by_text("Policy routing", exact=True).click()
+        open_rule(page, 1)
+        first_rule.get_by_text("Advanced Options", exact=True).click()
         gateway.select_option("direct:" + direct_id)
         fallback = first_rule.get_by_role("combobox", name="When the gateway is unconfigured or unusable", exact=True)
         fallback.select_option("skip")
@@ -138,20 +141,21 @@ def exercise_local_rules(page, origin, credential, container, docker, evidence=N
         docker("exec","-i",container,*cli,"restore",input=unrestricted)
         sign_in()
 
+        open_rule(page, 1)
         expect(gateway).to_have_value("direct:" + direct_id)
         gateway.select_option(group_id)
         reply = submit(save)
         assert reply.status == 200, reply.text()
         grouped = read()["rules"][0]
         assert grouped["gateway_group"] == group_id and "gateway" not in grouped
+        open_rule(page, 1)
         gateway.select_option("")
         reply = submit(save)
         assert reply.status == 200, reply.text()
         assert read()["rules"][0] == unchanged
 
-        add = page.get_by_role("button", name="Add rule", exact=True)
-        add.click()
-        new = page.get_by_role("group", name="Rule 2", exact=True)
+        add_rule(page)
+        new = page.locator("dialog[open]").get_by_role("group", name="Rule 2", exact=True)
         new.get_by_role("combobox", name="Action", exact=True).select_option("pass")
         new.get_by_label("Enabled", exact=True).check()
         new.get_by_role("combobox", name="Traffic direction", exact=True).select_option("local-in")
@@ -175,6 +179,7 @@ def exercise_local_rules(page, origin, credential, container, docker, evidence=N
         assert state["rules"][0] == unchanged
         inbound = state["rules"][1]
         assert (inbound["traffic"], inbound["source"], inbound["interface"], inbound["log"]) == ("local-in", "link", "lan", True)
+        open_rule(page, 2)
         new.get_by_role("combobox", name="Traffic direction", exact=True).select_option("local-out")
         new.get_by_role("combobox", name="Address family", exact=True).select_option("inet6")
         new.get_by_role("combobox", name="Action", exact=True).select_option("block")
@@ -193,7 +198,7 @@ def exercise_local_rules(page, origin, credential, container, docker, evidence=N
         send = page.get_by_role("button", name="Import JSON", exact=True)
 
         def choose(rows):
-            upload.set_input_files({"name": "ordered.json", "mimeType": "application/json", "buffer": json.dumps(rows).encode()})
+            import_dialog(page).set_input_files({"name": "ordered.json", "mimeType": "application/json", "buffer": json.dumps(rows).encode()})
 
         for overrides, message in [
             ({"destination_port_end": 5354}, "single destination port"),
@@ -223,13 +228,13 @@ def exercise_local_rules(page, origin, credential, container, docker, evidence=N
         raced = page.request.put(endpoint, headers=save_headers, data={"revision": stale["revision"], "rules": stale["rules"]})
         assert raced.status == 409
         page.get_by_role("button", name="Refresh", exact=True).click()
-        first = page.get_by_role("group", name="Rule 1", exact=True)
+        first = open_rule(page, 1)
         expect(first.get_by_role("combobox", name="Internal interface", exact=True)).to_have_value("opt1")
         first.get_by_label("Enabled", exact=True).uncheck()
         assert submit(save).status == 200
         assert read()["rules"][0] == outbound | {"enabled": False}
-        add.click()
-        third = page.get_by_role("group", name="Rule 3", exact=True)
+        add_rule(page)
+        third = page.locator("dialog[open]").get_by_role("group", name="Rule 3", exact=True)
         third.get_by_label("Enabled", exact=True).check()
         third.get_by_role("combobox", name="Action", exact=True).select_option("pass")
         traffic = third.get_by_role("combobox", name="Traffic direction", exact=True)
@@ -244,6 +249,7 @@ def exercise_local_rules(page, origin, credential, container, docker, evidence=N
         expect(page.locator("#feedback")).to_have_text("Draft saved.")
         received = read()["rules"][2]
         assert (received["source"], received["destination"]) == ("link", "255.255.255.255")
+        open_rule(page, 3)
         traffic.select_option("broadcast-out")
         third_role.select_option("opt2")
         source = third.get_by_role("combobox", name="Original source interface", exact=True)

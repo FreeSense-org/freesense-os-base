@@ -1,16 +1,21 @@
 #!/bin/sh
 # Sign a package repository and prove the signature, on FreeBSD (build/sign-repo).
-# Usage: sign.sh REPOSITORY KEYFILE PUBLICKEY
+# Usage: sign.sh REPOSITORY KEYFILE PUBLICKEY [PKG_PACKAGE]
+# PKG_PACKAGE is for a repository that carries no pkg of its own (the Optional Package repository).
 # Works on a copy of the catalogue and writes it back only after both checks passed.
 # Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
 set -eu
-repo=$1 key=$2 public=$3
+repo=$1 key=$2 public=$3 given=${4:-}
 export ASSUME_ALWAYS_YES=yes IGNORE_OSVERSION=yes
 work=$(mktemp -d "${TMPDIR:-/tmp}/freesense-sign-check.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
 # pkg of the repository itself, so signer and installer agree on the format.
-set -- "$repo"/All/pkg-[0-9]*.pkg
+if [ -n "$given" ]; then
+	set -- "$given"
+else
+	set -- "$repo"/All/pkg-[0-9]*.pkg
+fi
 [ $# -eq 1 ] && [ -f "$1" ] || { echo "ERROR: the repository has no pkg package" >&2; exit 1; }
 tar -xf "$1" -C "$work" -s ',.*/,,' /usr/local/sbin/pkg-static
 pkg=$work/pkg-static

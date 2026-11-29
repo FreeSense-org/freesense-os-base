@@ -6,6 +6,7 @@ from xml.etree import ElementTree as ET
 
 from browser_shell import menu_link, close_menu, fill_api_key
 from playwright.sync_api import expect
+from browser_shell import list_button
 
 
 def exercise_wireguard(page, origin, credential, container, docker, evidence=None):
@@ -353,6 +354,7 @@ def exercise_wireguard(page, origin, credential, container, docker, evidence=Non
         expect(page.get_by_text("Your key does not allow changing the firewall options.")).to_be_visible()
         assert page.request.put(settings_path, headers=write_headers,data=stale_body).status == 403
         signin(["page-firewall-aliases","page-firewall-alias-edit"], "firewall.aliases:write", "/firewall/aliases")
+        list_button(page, "Add alias")
         alias_field = page.get_by_label("Members 1", exact=True)
         page.get_by_label("Alias name",exact=True).fill("OfficeHost")
         alias_field.fill("branch..example")
@@ -363,6 +365,7 @@ def exercise_wireguard(page, origin, credential, container, docker, evidence=Non
         with page.expect_response(lambda r: r.url == alias_url and r.request.method == "PUT") as saved_host:
             page.get_by_role("button",name="Save alias",exact=True).click()
         assert saved_host.value.status == 200
+        list_button(page, "Edit alias OfficeHost")
         expect(alias_field).to_have_value("office.example.test")
         if evidence: page.screenshot(path=evidence / "firewall-hostname-alias.png")
         signin([management], write, "/vpn/wireguard/settings")

@@ -5,6 +5,7 @@ from xml.etree import ElementTree
 from browser_aliases import seed_hostname_alias
 from browser_shell import fill_api_key
 from playwright.sync_api import expect
+from browser_shell import list_button, record_action, rules_ready
 
 
 def exercise_port_forwards(page, origin, credential, container, docker, evidence=None):
@@ -57,10 +58,9 @@ def exercise_port_forwards(page, origin, credential, container, docker, evidence
     try:
         seed_hostname_alias(container, docker, "PartnerHosts", ["branch.nat.test"])
         sign_in("page-firewall-nat-portforward-edit")
-        chooser = page.get_by_role("combobox", name="Select forward", exact=True)
-        expect(chooser).to_be_visible()
+        expect(page.get_by_role("button", name="Edit by ID", exact=True)).to_be_visible()
         assert page.request.get(endpoint, headers=headers).status == 403
-        assert chooser.locator("option").all_text_contents() == ["New forward", "Edit by ID"]
+        list_button(page, "Add forward")
         page.get_by_role("combobox", name="Protocol", exact=True).select_option("tcp/udp")
         expect(page.locator("details").filter(has=page.locator("summary", has_text="Source"))).not_to_have_attribute("open", "")
         fill_target(14440, "192.0.2.20", 65535)
@@ -82,7 +82,7 @@ def exercise_port_forwards(page, origin, credential, container, docker, evidence
         assert receipt.status == 200 and set(receipt.json()["data"]) == {"revision", "id"}
         first = receipt.json()["data"]["id"]
         expect(page.locator("#feedback")).to_contain_text(first)
-        chooser.select_option("known")
+        list_button(page, "Edit by ID")
         page.get_by_label("Forward ID", exact=True).fill(first)
         fill_target(14440, "192.0.2.21", 24440)
         page.get_by_role("combobox", name="Protocol", exact=True).select_option("tcp/udp")
@@ -119,6 +119,7 @@ def exercise_port_forwards(page, origin, credential, container, docker, evidence
         assert attempt.status == 422 and "replace_source" in attempt.json()["error"]["fields"]
         assert page.request.put(endpoint + "/edit", headers=edit_headers, data=blind).status == 200
         page.get_by_role("button", name="Refresh", exact=True).click()
+        list_button(page, "Add forward")
         fill_target(14442, "192.0.2.30", 8443)
         overlapping = click_put("Create forward")
         assert overlapping.status == 422 and "public_port" in overlapping.json()["error"]["fields"]
@@ -137,14 +138,17 @@ def exercise_port_forwards(page, origin, credential, container, docker, evidence
         expect(page.get_by_role("cell", name="@PartnerHosts", exact=True)).to_be_visible()
         expect(page.get_by_role("cell", name="50999–51000", exact=True)).to_be_visible()
         sign_in("page-firewall-nat-portforward", "page-firewall-nat-portforward-edit")
-        chooser.select_option(first)
+        rules_ready(page)
+        record_action(page, first, "Edit").click()
         expect(page.get_by_label("Source address or network", exact=True)).to_be_visible()
         expect(page.get_by_label("Source address or network", exact=True)).to_have_value("@PartnerHosts")
         expect(page.get_by_label("Last source port", exact=True)).to_have_value("51000")
         expect(page.get_by_label("Source address or network", exact=True)).to_be_disabled()
         assert click_put("Save forward", "/edit").status == 200
         assert next(row for row in catalog()["forwards"] if row["id"] == first)["source"] == "@PartnerHosts"
-        chooser.select_option(first)
+        rules_ready(page)
+        record_action(page, first, "Edit").click()
+        page.locator('summary', has_text="Source").click() if not page.get_by_label("Replace saved source settings", exact=True).is_visible() else None
         page.get_by_label("Replace saved source settings", exact=True).check()
         for field in ["Source address or network", "First source port", "Last source port"]:
             page.get_by_label("Include " + field, exact=True).uncheck()
@@ -152,30 +156,39 @@ def exercise_port_forwards(page, origin, credential, container, docker, evidence
         cleared = next(row for row in catalog()["forwards"] if row["id"] == first)
         assert not {"source", "source_port", "source_port_end", "replace_source"}.intersection(cleared)
         sign_in("page-firewall-nat-portforward")
-        chooser.select_option(second)
-        assert click_put("Move up", "/move").status == 200
+        rules_ready(page)
+        with page.expect_response(lambda r: r.url == endpoint + "/move" and r.request.method == "PUT") as moved:
+            record_action(page, second, "Move up").click()
+        assert moved.value.status == 200
         expect(page.locator("#feedback")).to_have_text("Forward order saved.")
         assert [row["id"] for row in catalog()["forwards"]] == [second, first]
         revision = catalog()["revision"]
         other_writer = page.request.put(endpoint + "/enabled", headers=headers | {"X-FreeSense-Command": "setPortForwardEnabled"},
                                         data={"revision": revision, "id": first, "enabled": False})
         assert other_writer.status == 200
-        assert click_put("Disable forward", "/enabled").status == 409
+        with page.expect_response(lambda r: r.url == endpoint + "/enabled" and r.request.method == "PUT") as stale:
+            record_action(page, first, "Disable").click()
+        assert stale.value.status == 409
         assert [row["enabled"] for row in catalog()["forwards"]] == [True, False]
         page.get_by_role("button", name="Refresh", exact=True).click()
-        chooser.select_option(first)
+        rules_ready(page)
         if evidence:
             page.screenshot(path=str(evidence / "port-forward-list.png"), full_page=True)
-        assert click_put("Enable forward", "/enabled").status == 200
+        with page.expect_response(lambda r: r.url == endpoint + "/enabled" and r.request.method == "PUT") as enabled:
+            record_action(page, first, "Enable").click()
+        assert enabled.value.status == 200
         expect(page.locator("#feedback")).to_have_text("Port forward updated.")
         before = len(sent)
         page.once("dialog", lambda dialog: dialog.dismiss())
-        remove = page.get_by_role("button", name="Remove forward", exact=True)
+        rules_ready(page)
+        remove = record_action(page, first, "Remove")
         remove.click()
         expect(remove).to_be_enabled()
         assert len(sent) == before
         page.once("dialog", lambda dialog: dialog.accept())
-        assert click_put("Remove forward", "/remove").status == 200
+        with page.expect_response(lambda r: r.url == endpoint + "/remove" and r.request.method == "PUT") as removed:
+            remove.click()
+        assert removed.value.status == 200
         assert [row["id"] for row in catalog()["forwards"]] == [second]
         # Operators with catalog read access get name suggestions using the normal authorized endpoints.
         document = ElementTree.fromstring(docker("exec", container, *cli, "backup"))
@@ -191,7 +204,7 @@ def exercise_port_forwards(page, origin, credential, container, docker, evidence
                 ElementTree.SubElement(entry, "member").text = member
         docker("exec", "-i", container, *cli, "restore", input=ElementTree.tostring(document))
         sign_in("page-firewall-nat-portforward", "page-firewall-nat-portforward-edit", "page-firewall-aliases")
-        chooser.select_option("")
+        list_button(page, "Add forward")
         page.get_by_label("LAN target address", exact=True).fill("192.0.2.24")
         page.get_by_label("Include First WAN port", exact=True).uncheck()
         page.get_by_label("Include First target port", exact=True).uncheck()
@@ -216,7 +229,8 @@ def exercise_port_forwards(page, origin, credential, container, docker, evidence
         assert (result["public_port_alias"], result["source_port_alias"], result["source"]) == ("IncomingPorts", "ExternalPorts", "@ExternalPeers")
         assert "target_port" not in result and "public_port" not in result
         expect(page.get_by_role("cell", name="Keep WAN ports", exact=True)).to_be_visible()
-        chooser.select_option(alias_id)
+        rules_ready(page)
+        record_action(page, alias_id, "Edit").click()
         page.get_by_label("Include First target port", exact=True).check()
         page.get_by_label("First target port", exact=True).fill("443")
         assert click_put("Save forward", "/edit").status == 200

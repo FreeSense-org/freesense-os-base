@@ -6,6 +6,7 @@ from xml.etree import ElementTree
 
 from browser_shell import menu_link, fill_api_key
 from playwright.sync_api import expect
+from browser_shell import add_rule, close_dialog, list_button, rules_ready, save_rule
 
 
 def seed_hostname_alias(container, docker, name, members):
@@ -47,12 +48,11 @@ def exercise_alias_authority(page, origin, credential, container, docker):
             page.get_by_role("button", name="Save alias", exact=True).click()
         assert saved.value.status == 200 and set(saved.value.json()["data"]) == {"revision"}
         sign_in("page-firewall-aliases")
-        page.get_by_role("combobox", name="Saved alias").select_option("ScopedMembers")
         expect(page.get_by_role("button", name="Save alias", exact=True)).to_have_count(0)
         expect(page.get_by_text("192.0.2.91", exact=True)).to_be_visible()
         page.once("dialog", lambda dialog: dialog.accept())
         with page.expect_response(lambda r: r.url == endpoint + "/remove" and r.request.method == "PUT") as removed:
-            page.get_by_role("button", name="Remove alias", exact=True).click()
+            page.get_by_role("button", name="Remove alias ScopedMembers", exact=True).click()
         assert removed.value.status == 200
     finally:
         docker("exec", "-i", container, *cli, "restore", input=original)
@@ -75,7 +75,6 @@ def exercise_aliases(page, origin, credential, evidence=None):
 
     alias_link = lambda: menu_link(page, "Firewall", "Address aliases")
     alias_link().click()
-    chooser = page.get_by_role("combobox", name="Saved alias")
     alias = "Lab_West"
     save = page.get_by_role("button", name="Save alias", exact=True)
     editor = page.locator("form").filter(has=save)
@@ -94,6 +93,7 @@ def exercise_aliases(page, origin, credential, evidence=None):
             writes.append(request)
 
     page.on("request", observe)
+    list_button(page, "Add alias")
     name.fill("port")
     first.fill("192.0.2.11")
     save.click()
@@ -110,10 +110,11 @@ def exercise_aliases(page, origin, credential, evidence=None):
     group.get_by_role("button", name="Add item").click()
     second.fill("2001:db8::/64")
     assert put(save, endpoint).status == 200
-    expect(chooser).to_have_value(alias)
+    list_button(page, "Edit alias " + alias)
     expect(name).to_have_attribute("readonly", "")
     group.get_by_role("button", name="Move up").nth(1).click()
     assert put(save, endpoint).status == 200
+    list_button(page, "Edit alias " + alias)
     def lookup(draft):
         return next(entry["members"] for entry in draft["aliases"] if entry["name"] == alias)
 
@@ -130,23 +131,26 @@ def exercise_aliases(page, origin, credential, evidence=None):
     first.fill("192.0.2.13")
     assert put(save, endpoint).status == 409 and lookup(state()) == second_writer
 
+    close_dialog(page)
     menu_link(page,"Firewall","Firewall").click()
-    page.get_by_role("button", name="Add rule", exact=True).click()
-    rule = page.get_by_role("group", name=f"Rule {len(old_rules) + 1}", exact=True)
+    add_rule(page)
+    rule = page.locator("dialog[open]").get_by_role("group", name=f"Rule {len(old_rules) + 1}", exact=True)
     rule.get_by_role("combobox", name="Action", exact=True).select_option("pass")
     rule.get_by_label("Source", exact=True).fill("@" + alias)
     rule.get_by_label("Destination", exact=True).fill("192.0.2.254")
     rule.get_by_label("Enabled", exact=True).check()
-    save_rules = page.get_by_role("button", name="Save rules", exact=True)
+    save_rules = save_rule(page)
     assert put(save_rules, policy).status == 200
     assert state(policy)["rules"][-1]["source"] == "@" + alias
 
+    rules_ready(page)
     alias_link().click()
-    chooser.select_option(alias)
+    list_button(page, "Edit alias " + alias)
     expect(first).to_have_value(second_writer[0])
     if evidence:
         page.screenshot(path=str(evidence / "firewall-address-alias.png"), full_page=True)
-    remove = page.get_by_role("button", name="Remove alias", exact=True)
+    close_dialog(page)
+    remove = page.get_by_role("button", name="Remove alias " + alias, exact=True)
     before_cancel = len(writes)
     page.once("dialog", lambda dialog: dialog.dismiss())
     remove.click()
@@ -164,12 +168,14 @@ def exercise_aliases(page, origin, credential, evidence=None):
     assert lookup(state()) == second_writer
 
     menu_link(page,"Firewall","Firewall").click()
-    rule.locator(":scope > [data-row-actions]").get_by_role("button", name="Remove", exact=True).click()
-    assert put(save_rules, policy).status == 200 and state(policy)["rules"] == old_rules
+    rules_ready(page)
+    page.once("dialog", lambda dialog: dialog.accept())
+    delete = page.get_by_role("button", name=f"Delete rule {len(old_rules) + 1}", exact=True)
+    assert put(delete, policy).status == 200 and state(policy)["rules"] == old_rules
     alias_link().click()
-    chooser.select_option(alias)
+    rules_ready(page)
     page.once("dialog", accept)
     assert put(remove, endpoint + "/remove").status == 200 and state() == initial
-    expect(chooser).to_have_value("")
+    expect(remove).to_have_count(0)
     page.remove_listener("request", observe)
     print("Real address aliases passed syntax, nested-reference rejection, order, conflict, saved rule reference, and confirmed removal.")

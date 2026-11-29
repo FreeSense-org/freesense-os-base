@@ -5,6 +5,7 @@ from xml.etree import ElementTree as ET
 
 from browser_shell import fill_api_key
 from playwright.sync_api import expect
+from browser_shell import add_rule, close_dialog, import_dialog, open_rule, rules_ready, save_rule
 
 
 def exercise_ingress_rules(page, origin, credential, container, docker, evidence=None):
@@ -13,7 +14,7 @@ def exercise_ingress_rules(page, origin, credential, container, docker, evidence
     rules = origin + "/api/v1/firewall/rules"
     auth = {"Authorization": "Bearer " + credential}
     save_headers = auth | {"Origin": origin, "X-FreeSense-Command": "saveRules"}
-    save = page.get_by_role("button", name="Save rules", exact=True)
+    save = save_rule(page)
     filt = page.get_by_role("combobox", name="Filter by interface", exact=True)
     put_requests = []
 
@@ -57,7 +58,7 @@ def exercise_ingress_rules(page, origin, credential, container, docker, evidence
         return pending.value
 
     def file(rows):
-        page.get_by_label("JSON rules file").set_input_files(
+        import_dialog(page).set_input_files(
             {"name": "ordered.json", "mimeType": "application/json", "buffer": json.dumps(rows).encode()})
 
     page.on("request", observe)
@@ -82,14 +83,12 @@ def exercise_ingress_rules(page, origin, credential, container, docker, evidence
         saved = stored()
         page.get_by_role("button", name="Refresh", exact=True).click()
         filt.select_option("opt1")
-        first = page.locator(".rule-editor:visible").first
-        expect(page.locator(".rule-editor:visible")).to_have_count(3)
-        first.get_by_role("button", name="Move down", exact=True).click()
-        submit(save)
+        listed = page.locator("table[data-rule-list] tbody tr")
+        expect(listed).to_have_count(3)
+        submit(page.get_by_role("button", name="Move rule 1 down", exact=True))
         assert [r["id"] for r in stored()] == [saved[i]["id"] for i in (2, 1, 0, 3, 4)]
         expect(filt).to_have_value("opt1")
-        page.get_by_role("button", name="Add rule", exact=True).click()
-        new = page.locator(".rule-editor:visible").last
+        new = add_rule(page)
         expect(new.get_by_role("combobox", name="Interface", exact=True)).to_have_value("opt1")
         new.get_by_label("Enabled", exact=True).check()
         new.get_by_role("combobox", name="Action", exact=True).select_option("pass")
@@ -99,8 +98,9 @@ def exercise_ingress_rules(page, origin, credential, container, docker, evidence
         assert stored()[-1]["interface"] == "opt1"
         if evidence:
             page.screenshot(path=str(evidence / "ordinary-interface-rules.png"))
+        rules_ready(page)
         filt.select_option("wan")
-        wan = page.locator(".rule-editor:visible")
+        wan = open_rule(page, 5)
         wan.get_by_role("combobox", name="Action", exact=True).select_option("pass")
         expect(wan.get_by_text("The appliance learns the return gateway", exact=False)).to_be_visible()
         submit(save)
@@ -113,6 +113,7 @@ def exercise_ingress_rules(page, origin, credential, container, docker, evidence
         forged = stored()
         next(r for r in forged if r.get("interface") == "wan")["gateway"] = "198.51.100.254"
         assert page.request.put(rules, headers=save_headers, data={"revision": read()["revision"], "rules": forged}).status == 422
+        wan = open_rule(page, 5)
         wan.get_by_role("combobox", name="Address family", exact=True).select_option("inet6")
         wan.get_by_label("Destination", exact=True).fill("2001:db8::1")
         # A dynamic IPv6 WAN passes without a reviewed gateway (1.2 parity); an imported 1.2 <gatewayv6> name is still refused.
@@ -129,6 +130,7 @@ def exercise_ingress_rules(page, origin, credential, container, docker, evidence
         reject[-2]["destination"] = "2001:db8::1"
         assert page.request.put(rules, headers=save_headers, data={"revision": read()["revision"], "rules": reject}).status == 422
         del reject[-2]["interface"]
+        close_dialog(page)
         file(reject)
         count = len(put_requests)
         page.get_by_role("button", name="Import JSON", exact=True).click()
@@ -145,7 +147,7 @@ def exercise_ingress_rules(page, origin, credential, container, docker, evidence
             assert descriptor["editableRoles"] == ["opt1"] and descriptor["ingressRoles"] == ["opt1"]
             assert descriptor["dynamicReturnRoles"] == []
             assert descriptor["itemFields"]["traffic"]["choices"] == ["transit"]
-        expect(page.locator(".rule-editor")).to_have_count(3)
+        expect(listed).to_have_count(3)
         assert filt.locator("option[value=wan]").count() == 0
         before = stored()
         import_button = page.get_by_role("button", name="Import JSON", exact=True)
@@ -165,11 +167,12 @@ def exercise_ingress_rules(page, origin, credential, container, docker, evidence
 
         grant("api-firewall-rules-read", "api-firewall-rules-opt1-write")
         expect(page.get_by_role("heading", name="Read-only firewall rules")).to_be_visible()
-        expect(page.locator(".rule-editor")).to_have_count(3)
+        expect(listed).to_have_count(3)
+        open_rule(page, 1)
         response = submit(save)
         assert all(r.get("interface") == "opt1" and not r.get("traffic") for r in response.request.post_data_json["rules"])
         assert stored() == after
-        first = page.locator(".rule-editor:visible").first
+        first = open_rule(page, 1)
         first.get_by_label("Destination", exact=True).fill("192.0.2.48")
         changed = document()
         changed.find("interfaces").append(ET.fromstring("<opt2><enable/><if>em3</if></opt2>"))
@@ -178,11 +181,13 @@ def exercise_ingress_rules(page, origin, credential, container, docker, evidence
             save.click()
         assert stale.value.status == 409 and stored() == after
         expect(first.get_by_label("Destination", exact=True)).to_have_value("192.0.2.48")
+        close_dialog(page)
         page.get_by_role("link", name="Overview", exact=True).click()
         page.go_back()
-        expect(save).to_be_visible()
+        add = page.get_by_role("button", name="Add rule", exact=True)
+        expect(add).to_be_visible()
         grant("api-firewall-rules-wan-read")
-        expect(save).to_have_count(0)
+        expect(add).to_have_count(0)
         expect(page.get_by_role("cell", name="WAN", exact=True)).to_be_visible()
         assert read()["editable_roles"] == [] and len(read()["rules"]) == 1
         assert page.request.put(rules, headers=save_headers, data={"revision": read()["revision"], "rules": []}).status == 403

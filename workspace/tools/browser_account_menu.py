@@ -130,8 +130,10 @@ def exercise_account_menu(page, origin, key, container, docker, evidence):
         expect(menu.get_by_text('Signed in as limited-operator@edge',exact=True)).to_be_visible()
         assert 'test-operator' not in menu.text_content()
         logout.click()
+        # Without the Dashboard the home address opens the first page the account's privileges give it, as in 1.2.
         login('/',restricted_key)
-        expect(page.get_by_role('heading',name='Overview',exact=True)).to_be_visible()
+        expect(page).to_have_url(origin+'/system/rest-api/my-keys')
+        expect(page.get_by_role('heading',name='My API Keys',exact=True)).to_be_visible()
         print('Chromium verified Account menu focus, dismissal, palette, sign-out, personal start pages, direct links, '
               'two accounts, scoped choices and responsive layouts.')
     finally:

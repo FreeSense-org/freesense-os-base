@@ -2,6 +2,7 @@
 # Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
 import json
 from xml.etree import ElementTree
+from browser_shell import add_rule, import_dialog, open_rule, save_rule
 
 from browser_shell import fill_api_key
 from playwright.sync_api import expect
@@ -60,7 +61,7 @@ def exercise_group_rules(page, origin, credential, container, docker, evidence=N
             expect(page.locator("#feedback")).to_have_text("Draft saved.")
 
     def set_file(rows):
-        page.get_by_label("JSON rules file").set_input_files({"name": "groups.json", "mimeType": "application/json",
+        import_dialog(page).set_input_files({"name": "groups.json", "mimeType": "application/json",
                                                              "buffer": json.dumps(rows).encode()})
 
     try:
@@ -72,8 +73,7 @@ def exercise_group_rules(page, origin, credential, container, docker, evidence=N
         login()
         filter_ = page.get_by_role("combobox", name="Filter by interface", exact=True)
         filter_.select_option(target)
-        page.get_by_role("button", name="Add rule", exact=True).click()
-        row = page.locator(".rule-editor:visible").last
+        row = add_rule(page)
         role = row.get_by_role("combobox", name="Interface", exact=True)
         expect(role).to_have_value(target)
         assert role.locator("option:checked").inner_text() == "Offices (group)"
@@ -87,7 +87,7 @@ def exercise_group_rules(page, origin, credential, container, docker, evidence=N
         assert not row.get_by_role("combobox", name="Internal interface", exact=True).locator(f'option[value="{target}"]').count()
         direction.select_option("transit")
         assert role.input_value() == target
-        submit(page.get_by_role("button", name="Save rules", exact=True), rules)
+        submit(save_rule(page), rules)
         draft = data(rules)
         assert draft["rules"][0]["interface"] == target and draft.get("dhcp_return") is None
         if evidence:
@@ -127,7 +127,8 @@ def exercise_group_rules(page, origin, credential, container, docker, evidence=N
                                                                     "rules": [ordinary | {"interface": target, "enabled": False}]})
         assert forged.status == 403
         assert page.request.get(groups, headers=auth).status == 403
-        submit(page.get_by_role("button", name="Save rules", exact=True), rules)
+        open_rule(page, 1)
+        submit(save_rule(page), rules)
         grant(["api-firewall-rules-write"], "firewall.rules:write")
         assert data(rules)["rules"][:2] == stored[:2]
         print("Grouped firewall editor and JSON import passed; ordinary/group rule labels survived rename and scoped writes preserved protected rows.")

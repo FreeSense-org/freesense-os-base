@@ -4,6 +4,7 @@ import json
 from xml.etree import ElementTree
 from browser_shell import fill_api_key
 from playwright.sync_api import expect
+from browser_shell import add_rule, close_dialog, import_dialog, open_rule, save_rule
 
 
 def exercise_floating_rules(page, origin, credential, container, docker, evidence=None):
@@ -24,8 +25,7 @@ def exercise_floating_rules(page, origin, credential, container, docker, evidenc
         fill_api_key(page, credential)
         page.get_by_role("button", name="Sign in", exact=True).click()
         page.get_by_role("combobox", name="Filter by interface", exact=True).select_option("floating")
-        page.get_by_role("button", name="Add rule", exact=True).click()
-        row = page.locator(".rule-editor:visible").last
+        row = add_rule(page)
         row.get_by_role("combobox", name="Action", exact=True).select_option("reject")
         row.get_by_role("combobox", name="Direction", exact=True).select_option("out")
         row.get_by_label("Quick", exact=True).check()
@@ -35,12 +35,12 @@ def exercise_floating_rules(page, origin, credential, container, docker, evidenc
         row.get_by_label("Destination", exact=True).fill("any")
         description = 'Tromsø <b> DNS "guest" + $if'
         row.get_by_label("Description", exact=True).fill(description)
-        row.get_by_text("Packet tagging", exact=True).click()
+        row.get_by_text("Advanced Options", exact=True).click()
         row.get_by_label("Tag", exact=True).fill("Tier_One")
         row.get_by_label("Tagged", exact=True).fill("Tier_Two")
         row.get_by_label("Invert tagged match", exact=True).check()
         with page.expect_response(lambda r: r.url == endpoint and r.request.method == "PUT") as saved:
-            page.get_by_role("button", name="Save rules", exact=True).click()
+            save_rule(page).click()
         assert saved.value.status == 200, saved.value.text()
         draft = page.request.get(endpoint, headers=headers).json()["data"]
         record = next(r for r in draft["rules"] if r.get("traffic") == "floating")
@@ -48,15 +48,18 @@ def exercise_floating_rules(page, origin, credential, container, docker, evidenc
         assert record["description"] == description
         tracker = draft["trackers"][record["id"]]
         expect(page.get_by_text("Log tracker " + str(tracker), exact=True)).to_be_visible()
-        expect(page.locator(".rule-editor:visible").last.get_by_label("Tag", exact=True)).to_have_value("Tier_One")
+        number = [r["id"] for r in draft["rules"]].index(record["id"]) + 1
+        reopened = open_rule(page, number)
+        expect(reopened.get_by_label("Tag", exact=True)).to_have_value("Tier_One")
         assert set(record["interfaces"]) == {"wan", "lan"} and record["quick"] and record["direction"] == "out" and record["action"] == "reject"
-        expect(page.locator(".rule-editor:visible").last.get_by_role("combobox", name="Direction", exact=True)).to_have_value("out")
+        expect(reopened.get_by_role("combobox", name="Direction", exact=True)).to_have_value("out")
         if evidence:
-            page.locator(".rule-editor:visible").last.screenshot(path=evidence/"floating-rule-editor.png")
+            reopened.screenshot(path=evidence/"floating-rule-editor.png")
+        close_dialog(page)
         bad = record | {"interfaces": ["wan", "wan"]}
         sent = []
         page.on("request", lambda r: sent.append(r.url) if r.method == "PUT" else None)
-        page.get_by_label("JSON rules file").set_input_files({"name": "rules.json", "mimeType":"application/json",
+        import_dialog(page).set_input_files({"name": "rules.json", "mimeType":"application/json",
                                                              "buffer": json.dumps([bad]).encode()})
         page.get_by_role("button", name="Import JSON", exact=True).click()
         expect(page.get_by_text("Choose distinct list items.", exact=False).first).to_be_visible()
@@ -71,12 +74,12 @@ def exercise_floating_rules(page, origin, credential, container, docker, evidenc
                                             data={"revision":draft["revision"], "rules":[malformed]})
             assert rejected_tag.status == 422, rejected_tag.text()
         sent.clear()
-        page.get_by_label("JSON rules file").set_input_files({"name":"tags.json","mimeType":"application/json",
+        import_dialog(page).set_input_files({"name":"tags.json","mimeType":"application/json",
                                                              "buffer":json.dumps([record | {"tag":"FS_FLOAT_PASS"}]).encode()})
         page.get_by_role("button", name="Import JSON", exact=True).click()
         expect(page.get_by_text("reserved FS_ namespace", exact=False).first).to_be_visible()
         assert not sent
-        page.get_by_label("JSON rules file").set_input_files({"name":"length.json", "mimeType":"application/json",
+        import_dialog(page).set_input_files({"name":"length.json", "mimeType":"application/json",
                                                              "buffer":json.dumps([record | {"description":"é" * 128}]).encode()})
         page.get_by_role("button", name="Import JSON", exact=True).click()
         expect(page.get_by_text("allowed byte or character length", exact=False).first).to_be_visible()

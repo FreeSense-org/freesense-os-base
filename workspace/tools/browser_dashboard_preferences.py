@@ -138,10 +138,12 @@ def exercise_dashboard_preferences(page, origin, key, container, docker, evidenc
         assert reads()==1 and not ticket_requests
         if evidence:
             page.screenshot(path=evidence/'paused-dashboard.png',full_page=True)
-        with page.expect_response(lambda res:res.url==origin+'/api/v1/status/system'):
-            resume.click()
+        # The ticket is requested beside the snapshot, in either order.
+        with page.expect_request(lambda req:req.url==origin+'/api/v1/status/live-ticket'):
+            with page.expect_response(lambda res:res.url==origin+'/api/v1/status/system'):
+                resume.click()
         expect(pause).to_be_visible()
-        assert reads()==2 and ticket_requests==['POST']
+        assert reads()==2 and ticket_requests==['POST'], (reads(),ticket_requests)
         with page.expect_response(lambda res:res.url==origin+'/api/v1/status/system',timeout=13000):
             pass
         pause.click()

@@ -2,7 +2,7 @@
 # Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
 from xml.etree import ElementTree as ET
 
-from browser_shell import fill_api_key
+from browser_shell import add_rule, fill_api_key, list_button
 from playwright.sync_api import expect
 
 
@@ -105,7 +105,7 @@ def exercise_virtual_ips(page, origin, key, container, docker, evidence=None):
         expect(address).to_have_value("192.0.2.33")
         assert page.request.get(endpoint, headers=auth).status == 403
         projection = page.request.get(endpoint + "/edit/" + first["id"], headers=auth)
-        assert projection.status == 200 and set(projection.json()["data"]) == {"revision", "row"}
+        assert projection.status == 200 and set(projection.json()["data"]) == {"revision", "row", "defaults"}, projection.text()
         assert "198.51.100.33" not in projection.text()
         if evidence:
             page.screenshot(path=evidence / "virtual-ip-editor.png", full_page=True)
@@ -120,6 +120,7 @@ def exercise_virtual_ips(page, origin, key, container, docker, evidence=None):
         configure([listing, editor, "page-firewall-nat-portforward-edit", "page-firewall-nat-1-1-edit", "api-firewall-rules-write"],
                   "firewall.virtual-ips:write firewall.nat:write firewall.rules:write")
         login("/firewall/nat/port-forwards")
+        list_button(page, "Add forward")
         destination = page.get_by_role("combobox", name="Destination address", exact=True)
         # The shared select presents the native <select>, which stays the source of the options.
         options = destination.locator("xpath=../preceding-sibling::select[1]")
@@ -134,12 +135,14 @@ def exercise_virtual_ips(page, origin, key, container, docker, evidence=None):
         assert forward.status == 200, forward.text()
         assert write("removeVirtualIp", "/remove", {"revision": revision, "id": second["id"]}).status in (409, 422)
         login("/firewall/nat/one-to-one")
+        list_button(page, "Add mapping")
         external = page.get_by_label("External subnet IP", exact=True)
         expect(external).to_be_visible()
         selector = page.locator("datalist[id='" + external.get_attribute("list") + "']")
         expect(selector.locator("option[value='198.51.100.33']")).to_have_count(1)
         expect(selector.locator("option[value='192.0.2.34']")).to_have_count(0)
         login("/firewall")
+        add_rule(page)
         for ip in ["198.51.100.33", "192.0.2.34", "2001:db8:1::89"]:
             expect(page.locator("#rule-address-aliases option[value='" + ip + "']")).to_have_count(1)
 

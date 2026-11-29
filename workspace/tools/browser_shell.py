@@ -1,8 +1,12 @@
 """Interact with the shared navigation in either of its responsive layouts."""
 
+import re
+
 import browser_select  # noqa: F401  installs the enhanced-dropdown support for every script
 
 
+
+from playwright.sync_api import expect
 
 def open_menu(page, group):
     navigation = page.get_by_role('navigation', name='Appliance', exact=True)
@@ -112,3 +116,58 @@ def _mark_key_sign_in(route):
         return
     headers = {name: value for name, value in response.headers.items() if name.lower() != 'content-length'}
     route.fulfill(response=response, headers=headers, body=body.replace('data-local-sign-in', 'data-local-sign-in data-key-sign-in', 1))
+
+
+# Firewall > Rules is a list with one editor per rule in a dialog. A save closes the dialog and draws the list again; both happen
+# in one task, so "no dialog and not loading" means the new list is there.
+def rules_ready(page):
+    expect(page.locator("dialog[open]")).to_have_count(0)
+    expect(page.locator("#content[data-loading]")).to_have_count(0)
+
+
+def rule_editor(page):
+    return page.locator("dialog[open] .rule-editor")
+
+
+def open_rule(page, number):
+    rules_ready(page)
+    page.get_by_role("button", name=f"Edit rule {number}", exact=True).click()
+    return page.locator("dialog[open]").get_by_role("group", name=f"Rule {number}", exact=True)
+
+
+def add_rule(page):
+    rules_ready(page)
+    page.get_by_role("button", name="Add rule", exact=True).click()
+    return rule_editor(page)
+
+
+def save_rule(page):
+    return page.locator("dialog[open]").get_by_role("button", name="Save rule", exact=True)
+
+
+def close_dialog(page):
+    page.locator("dialog[open]").get_by_role("button", name="Cancel", exact=True).click()
+    expect(page.locator("dialog[open]")).to_have_count(0)
+
+
+def import_dialog(page):
+    """Open the import dialog unless it is already open (a refused file keeps it open)."""
+    if not page.locator("dialog[open]").count():
+        rules_ready(page)
+        page.get_by_role("button", name="Import rules", exact=True).click()
+    return page.get_by_label("JSON rules file")
+
+
+# The other record lists (NAT, aliases): rows carry icon actions, and Add or Edit opens the editor in a dialog.
+def record_action(page, record, verb):
+    """The row action whose name starts with `verb` on the row of the record id."""
+    return page.locator(f'[data-record="{record}"]').get_by_role("button", name=re.compile("^" + verb + r"\b"))
+
+
+def list_button(page, name):
+    """Open an editor from the list: first leave a dialog that is still open."""
+    if page.locator("dialog[open]").count() and page.locator("dialog[open] [data-form-actions]").count():
+        if page.get_by_text("Loading", exact=False).count() == 0:
+            close_dialog(page)
+    rules_ready(page)
+    page.get_by_role("button", name=name, exact=True).click()

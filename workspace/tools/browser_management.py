@@ -15,6 +15,7 @@ import time
 from xml.etree import ElementTree
 
 from browser_shell import sign_out, menu_link, fill_api_key, nav_link
+from browser_shell import add_rule, close_dialog, import_dialog, open_rule, rules_ready, save_rule
 from playwright.sync_api import expect, sync_playwright
 
 from browser_aliases import exercise_aliases, exercise_alias_authority
@@ -506,8 +507,8 @@ def exercise_dns_domains(page, url, key, name, docker, evidence):
 
 
 def exercise_icmp(page, name, existing, evidence):
-    page.get_by_role("button", name="Add rule").click()
-    rule = page.get_by_role("group", name="Rule 2", exact=True)
+    add_rule(page)
+    rule = page.locator("dialog[open]").get_by_role("group", name="Rule 2", exact=True)
     rule.get_by_role("combobox", name="Action", exact=True).select_option("pass")
     rule.get_by_label("Source", exact=True).fill("192.0.2.0/24")
     rule.get_by_label("Destination", exact=True).fill("198.51.100.10")
@@ -520,9 +521,10 @@ def exercise_icmp(page, name, existing, evidence):
     endpoint = "/api/v1/firewall/rules"
     with page.expect_response(lambda r: r.url.endswith(endpoint) and r.request.method == "GET") as reread:
         with page.expect_response(lambda r: r.url.endswith(endpoint) and r.request.method == "PUT") as saved:
-            page.get_by_role("button", name="Save rules", exact=True).click()
+            save_rule(page).click()
     assert saved.value.status == 200 and reread.value.status == 200
     assert reread.value.json()["data"]["rules"][1]["icmp_types"] == [0, 8]
+    open_rule(page, 2)
     expect(types.get_by_role("spinbutton", name="ICMP types 1", exact=True)).to_have_value("0")
     expect(types.get_by_role("spinbutton", name="ICMP types 2", exact=True)).to_have_value("8")
     xml = ElementTree.fromstring(docker("exec", name, "php", "/check/prefix/sbin/freesense-config", "backup"))
@@ -533,7 +535,7 @@ def exercise_icmp(page, name, existing, evidence):
     rule.get_by_role("combobox", name="Address family", exact=True).select_option("inet6")
     requests = []
     page.on("request", lambda request: requests.append(True) if request.method == "PUT" and request.url.endswith(endpoint) else None)
-    page.get_by_role("button", name="Save rules", exact=True).click()
+    save_rule(page).click()
     expect(page.get_by_role("alert").filter(has_text="Invalid source IPv6 host or network.")).to_be_visible()
     assert not requests, "A mixed-family firewall rule reached the server"
     rule.get_by_label("Source", exact=True).fill("2001:db8:1::/64")
@@ -542,45 +544,51 @@ def exercise_icmp(page, name, existing, evidence):
         types.get_by_role("spinbutton", name=f"ICMP types {index}", exact=True).fill(str(code))
     with page.expect_response(lambda response: response.url.endswith(endpoint) and response.request.method == "GET") as refreshed:
         with page.expect_response(lambda response: response.url.endswith(endpoint) and response.request.method == "PUT") as result:
-            page.get_by_role("button", name="Save rules", exact=True).click()
+            save_rule(page).click()
     assert result.value.status == 200 and refreshed.value.json()["data"]["rules"][1]["family"] == "inet6"
+    open_rule(page, 2)
     expect(rule.get_by_role("combobox", name="Address family", exact=True)).to_have_value("inet6")
     rule.get_by_role("checkbox", name="Log matching traffic", exact=True).check()
     with page.expect_response(lambda response: response.url.endswith(endpoint) and response.request.method == "GET") as reread:
         with page.expect_response(lambda response: response.url.endswith(endpoint) and response.request.method == "PUT") as saved:
-            page.get_by_role("button", name="Save rules", exact=True).click()
+            save_rule(page).click()
     assert saved.value.status == 200 and reread.value.json()["data"]["rules"][1]["log"] is True
     xml = ElementTree.fromstring(docker("exec", name, "php", "/check/prefix/sbin/freesense-config", "backup"))
     rules = xml.findall("./firewall/rule")
     assert len(rules) == 2 and rules[0].attrib == existing.attrib
     assert rules[1].get("family") == "inet6" and rules[1].get("icmp_types") == "128,129" and rules[1].get("log") == "true"
     if evidence:
+        open_rule(page, 2)
         rule.screenshot(path=evidence / "firewall-ipv6-rule.png")
+        close_dialog(page)
 
 
 def exercise(page, url, key, name, evidence):
     page.goto(url + "/firewall")
     fill_api_key(page, key)
     page.get_by_role("button", name="Sign in").click()
+    page.get_by_role("button", name="Outbound NAT mode", exact=True).click()
     page.get_by_role("combobox", name="NAT mode").select_option("automatic")
     page.get_by_role("button", name="Save NAT mode").click()
     expect(page.get_by_text("Draft saved.", exact=True)).to_be_visible()
     rule = {"enabled": True, "action": "pass", "source": "192.0.2.0/24", "destination": "198.51.100.10",
             "protocol": "tcp", "destination_port": 443}
-    page.get_by_label("JSON rules file").set_input_files(
+    import_dialog(page).set_input_files(
         {"name": "rules.json", "mimeType": "application/json", "buffer": json.dumps([rule]).encode()})
     with page.expect_response(lambda r: r.url.endswith("/firewall/rules/import") and r.request.method == "PUT") as call:
         page.get_by_role("button", name="Import JSON").click()
     assert call.value.status == 200, "Actual PHP multipart import failed"
-    row = page.get_by_role("group", name="Rule 1", exact=True)
+    row = open_rule(page, 1)
     expect(row.get_by_label("Destination", exact=True)).to_have_value("198.51.100.10")
     row.get_by_label("Source", exact=True).fill("192.0.2.12")
     with page.expect_response(lambda r: r.url.endswith("/firewall/rules") and r.request.method == "PUT") as call:
-        page.get_by_role("button", name="Save rules").click()
+        save_rule(page).click()
     assert call.value.status == 200, "Edited rule did not commit"
     expect(page.get_by_text("Draft saved.", exact=True)).to_be_visible()
+    rules_ready(page)
+    page.get_by_role("button", name="Outbound NAT mode", exact=True).click()
     expect(page.get_by_role("combobox", name="NAT mode")).to_have_value("automatic")
-    page.get_by_text("Port range", exact=True).click()
+    close_dialog(page)
     if evidence:
         page.screenshot(path=evidence/"firewall-editor.png", full_page=True)
     snapshot = ElementTree.fromstring(docker("exec", name, "php", "/check/prefix/sbin/freesense-config", "backup"))

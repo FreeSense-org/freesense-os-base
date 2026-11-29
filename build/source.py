@@ -89,8 +89,8 @@ def fetch_file(destination: Path, urls: list[str], digest: str, mirror: Path | N
             partial.unlink()
             raise ValueError(f"{destination.name} has checksum {got}, the lock says {digest}")
         partial.replace(destination)
-    elif sha256(destination) != digest:
-        raise ValueError(f"{destination} does not match the sha256 in the lock; delete it to fetch it again")
+    elif checksum(destination, digest) != digest:
+        raise ValueError(f"{destination} does not match the checksum in the lock; delete it to fetch it again")
     return destination
 
 

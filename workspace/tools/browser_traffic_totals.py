@@ -6,6 +6,11 @@ from playwright.sync_api import expect
 
 
 def exercise_traffic_totals(page, origin, credential, container, docker, evidence=None):
+    def choose(role):
+        picker = page.get_by_role('group', name='Interface(s)', exact=True)
+        expect(picker).to_be_visible()
+        for box in picker.locator('input[type=checkbox]').all():
+            box.set_checked(box.get_attribute('value') == role)
     cli = ['php', '/check/prefix/sbin/freesense-config']
     original = docker('exec', container, *cli, 'backup')
     docker('exec', container, 'cp', '-R', '/optional/net/FreeSense-pkg-Status_Traffic_Totals/files/usr/local/.', '/check/prefix/')
@@ -59,7 +64,7 @@ def exercise_traffic_totals(page, origin, credential, container, docker, evidenc
         expect(page.get_by_role('img',name='Interface traffic graph.',exact=False)).to_be_visible()
         page.get_by_role('button',name='Top 10 Days').click()
         expect(page.get_by_text('Select one interface for Top 10 Days.')).to_be_visible()
-        page.get_by_label('Interface(s)',exact=True).select_option('lan')
+        choose('lan')
         page.get_by_label('Type',exact=True).select_option('stacked')
         page.get_by_role('button',name='Hourly').click()
         expect(page.get_by_role('cell',name='2026-11-22 00:00')).to_be_visible()
@@ -77,7 +82,7 @@ def exercise_traffic_totals(page, origin, credential, container, docker, evidenc
         page.unroute(endpoint, sample)
         login('page-status-monitoring','packages.traffic-totals:write'); menu_link(page,'Status','Status: Traffic Totals').click()
         page.get_by_role('button',name='Monthly').click()
-        page.get_by_label('Interface(s)',exact=True).select_option('wan')
+        choose('wan')
         page.locator('summary').filter(has_text='Display Advanced').click()
         page.get_by_label('Enable Graphing',exact=True).check()
         start = page.get_by_label('Start Day',exact=True)

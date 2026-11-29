@@ -40,6 +40,11 @@ function removeTree(string $path): void {
 	@rmdir($path);
 }
 
+/** PHP's own diagnostics, which it writes capitalised; a test's own WARNING or NOTE line is not one. */
+function phpDiagnostic(string $output): bool {
+	return preg_match('/^(?:PHP )?(?:Deprecated|Warning|Notice|Fatal error|Parse error):/m', $output) === 1;
+}
+
 /**
  * Run PHP invocations side by side and fail on diagnostics even when PHP exits successfully. Every invocation gets its own
  * temporary directory and its output is collected, so all failures are reported complete after the last one finishes.
@@ -94,7 +99,7 @@ function runPhp(array $runs, int $workers, ?callable $done = null): array {
 			$finished = true;
 			$results[$label] = ['seconds' => microtime(true) - $begin, 'output' => (string)$output,
 				'failed' => $output === false || $status['exitcode'] !== 0
-					|| preg_match('/^(?:PHP )?(?:Deprecated|Warning|Notice|Fatal error|Parse error):/im', $output) === 1];
+					|| phpDiagnostic((string)$output)];
 			if ($done) {
 				$done($label, $results[$label]);
 			}

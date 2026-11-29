@@ -3,6 +3,7 @@
 from xml.etree import ElementTree
 from browser_shell import menu_link, fill_api_key
 from playwright.sync_api import expect
+from browser_shell import add_rule, list_button, save_rule
 from browser_aliases import exercise_alias_authority
 
 
@@ -30,37 +31,34 @@ def exercise_port_aliases(page, origin, credential, container, docker, evidence=
         page.get_by_role("button", name="Sign in", exact=True).click()
         page.get_by_role("link", name="Ports", exact=True).click()
         expect(page.get_by_role("heading", name="Port aliases", exact=True)).to_be_visible()
-        chooser = page.get_by_role("combobox", name="Saved alias")
         save = page.get_by_role("button", name="Save alias", exact=True)
         member = page.get_by_label("Members 1", exact=True)
+        list_button(page, "Add alias")
         page.get_by_label("Alias name", exact=True).fill("MediaPorts")
         member.fill("65000:60000")
         save.click()
         expect(page.get_by_role("group", name="Members", exact=True)).to_have_attribute("aria-invalid", "true")
         member.fill("8040:8050")
         assert put(save, catalog).status == 200
-        expect(chooser).to_have_value("MediaPorts")
-        chooser.select_option("")
+        list_button(page, "Add alias")
         page.get_by_label("Alias name", exact=True).fill("BranchServices")
         member.fill("@MediaPorts")
         page.get_by_role("button", name="Add item", exact=True).click()
         page.get_by_label("Members 2", exact=True).fill("853")
         assert put(save, catalog).status == 200
-        expect(chooser).to_have_value("BranchServices")
+        expect(page.get_by_role("button", name="Edit alias BranchServices", exact=True)).to_be_visible()
         if evidence:
             page.screenshot(path=evidence / "port-aliases.png")
         menu_link(page,"Firewall","Firewall").click()
-        page.get_by_role("button", name="Add rule", exact=True).click()
-        row = page.locator(".rule-editor").last
+        row = add_rule(page)
         row.get_by_label("Enabled", exact=True).check()
         row.get_by_role("combobox", name="Action", exact=True).select_option("pass")
         row.get_by_role("combobox", name="Protocol", exact=True).select_option("tcp/udp")
         row.get_by_label("Source", exact=True).fill("any")
         row.get_by_label("Destination", exact=True).fill("any")
-        row.get_by_text("Port range", exact=True).click()
         row.get_by_role("combobox", name="Destination port alias").select_option("BranchServices")
         expect(row.get_by_label("Destination port", exact=True)).to_be_disabled()
-        response = put(page.get_by_role("button", name="Save rules", exact=True), rules)
+        response = put(save_rule(page), rules)
         assert response.status == 200, response.text()
         saved = page.request.get(rules, headers=headers).json()["data"]["rules"][-1]
         assert saved["destination_port_alias"] == "BranchServices" and "destination_port" not in saved

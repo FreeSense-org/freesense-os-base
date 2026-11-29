@@ -1,6 +1,7 @@
 """Guard the independent, two-way System package check and local-only boundaries."""
 
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -154,3 +155,16 @@ class WorkspaceChecks(unittest.TestCase):
             self.assertNotIn("FREESENSE_TEST_PHP", invoked.call_args.kwargs["env"])
             check.php_checks(component, [], True, {})
             self.assertEqual(guest_php, invoked.call_args.kwargs["env"]["FREESENSE_TEST_PHP"])
+
+
+class PhpDiagnostics(unittest.TestCase):
+    def test_only_php_diagnostics_fail_a_test(self):
+        """A test's own WARNING or NOTE line passes; PHP's capitalised diagnostics fail."""
+        source = (Path(__file__).resolve().parents[1] / "php-check.php").read_text(encoding="utf-8")
+        pattern, flags = re.search(r"preg_match\('/(\^\(\?:PHP \).*?)/([a-z]*)'", source).groups()
+        diagnostic = re.compile(pattern, (re.M if "m" in flags else 0) | (re.I if "i" in flags else 0))
+        for output in ("PHP Warning:  x", "Warning: x in y", "Deprecated: x", "ok\nFatal error: x"):
+            self.assertTrue(diagnostic.search(output), output)
+        for output in ("WARNING: planning has no row", "NOTE: x", "warning: from a tool"):
+            self.assertIsNone(diagnostic.search(output), output)
+

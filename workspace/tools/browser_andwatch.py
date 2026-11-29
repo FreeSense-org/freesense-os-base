@@ -119,13 +119,17 @@ FreeSense\Config\PrivateFile::replace($store->directory.'/andwatch-approved.json
         first = page.request.get(endpoint, headers=auth).json()['data']['values']
         assert 'wan' not in [item['role'] for item in first['availableInterfaces']]
         form = page.locator('form').filter(has=page.get_by_role('button', name='Save', exact=True))
-        selected = form.get_by_role('listbox', name='Interfaces', exact=True)
+        picker = form.get_by_role('group', name='Interfaces', exact=True)
+        def select(roles):
+            expect(picker).to_be_visible()
+            for box in picker.locator('input[type=checkbox]').all():
+                box.set_checked(box.get_attribute('value') in roles)
         office = form.get_by_role('group', name='Office Settings', exact=True)
         form.get_by_label('Enable the ANDwatch daemon(s)', exact=True).check()
         submit = form.get_by_role('button', name='Save', exact=True)
         submit.click()
         expect(form.locator('[data-error-for="interfaces"]')).not_to_be_empty()
-        selected.select_option(['lan','opt1'])
+        select(['lan','opt1'])
         expect(office.get_by_role('combobox', name='Record Expiration')).to_have_value('30')
         expect(office.get_by_role('combobox', name='PCAP Filter')).to_have_value('link-local-unique')
         office.get_by_role('combobox', name='PCAP Filter').select_option('custom')
@@ -136,9 +140,9 @@ FreeSense\Config\PrivateFile::replace($store->directory.'/andwatch-approved.json
         assert not writes
         custom.fill('not host 192.0.2.40')
         office.get_by_role('combobox', name='Record Expiration').select_option('60')
-        selected.select_option(['lan'])
+        select(['lan'])
         expect(office).to_be_hidden()
-        selected.select_option(['lan','opt1'])
+        select(['lan','opt1'])
         expect(custom).to_have_value('not host 192.0.2.40')
         submit.click()
         expect(page.get_by_text('ANDwatch settings saved.', exact=True)).to_be_visible()
@@ -153,7 +157,7 @@ FreeSense\Config\PrivateFile::replace($store->directory.'/andwatch-approved.json
         for delta in [{'customFilter':'x'*101}, {'retentionDays': 30}, {'role':'wan'}, {'device':'em0'}]:
             bad = updated | {'interfaces': [updated['interfaces'][1] | delta]}
             assert page.request.put(endpoint + '/settings', headers=cmd, data=bad).status == 422
-        selected.select_option(['lan'])
+        select(['lan'])
         with page.expect_response(lambda res: res.url == endpoint + '/settings' and res.status == 200):
             submit.click()
         expect(form.get_by_role('button', name='Save')).to_be_enabled()
@@ -161,7 +165,7 @@ FreeSense\Config\PrivateFile::replace($store->directory.'/andwatch-approved.json
         assert hidden['inactiveInterfaces'][0]['customFilter'] == 'not host 192.0.2.40'
         login()
         menu_link(page, 'Services', 'Services: ANDwatch').click()
-        selected.select_option(['lan','opt1'])
+        select(['lan','opt1'])
         expect(custom).to_have_value('not host 192.0.2.40')
         with page.expect_response(lambda res: res.url == endpoint + '/settings' and res.status == 200):
             submit.click()

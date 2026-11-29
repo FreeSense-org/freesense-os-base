@@ -45,7 +45,7 @@ def exercise_dns_hosts(page, origin, credential, container, docker, evidence=Non
         assert page.request.get(endpoint+'/edit',headers=auth).status == 403
         login([editor],'services.dns:write',path+'/edit')
         assert page.request.get(endpoint,headers=auth).status == 403
-        expect(page.get_by_role('heading',name='Host Override Options')).to_be_visible()
+        expect(page.get_by_role('group',name='Host Override Options')).to_be_visible()
         page.get_by_label('Host',exact=True).fill('gateway')
         page.get_by_label('Domain',exact=True).fill('lab.test')
         page.get_by_label('Description',exact=True).fill('VPN & lab')

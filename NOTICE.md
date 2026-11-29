@@ -34,6 +34,12 @@ change-set in `freesense-os-base/patches`.
 ## Third-party contributions fetched at build time
 - intel-ipsec-mb (BSD-3-Clause) and NASM (BSD-2-Clause), pinned in `freesense-os-base/build/lock.json`.
 
+## Two-factor authentication
+- The TOTP code (`Auth/TwoFactor`, RFC 6238) and the QR code encoder (`assets/shared/qr-code.js`, ISO/IEC 18004) are
+  FreeSense code; no third-party code is vendored and no secret leaves the appliance to be drawn.
+- SSH asks for the code through `pam_google_authenticator` (Google LLC and contributors, Apache-2.0), installed as the
+  FreeBSD port `security/pam_google_authenticator`.
+
 ## Vendored web components
 | Component | Origin | Licence | Files |
 | --- | --- | --- | --- |

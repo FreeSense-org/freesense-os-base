@@ -3,6 +3,7 @@ from xml.etree import ElementTree
 from browser_aliases import seed_hostname_alias
 from browser_shell import fill_api_key
 from playwright.sync_api import expect
+from browser_shell import list_button, record_action, rules_ready
 
 
 def exercise_outbound(page, origin, key, container, docker, evidence=None):
@@ -35,12 +36,17 @@ def exercise_outbound(page, origin, key, container, docker, evidence=None):
         return response.value
 
     try:
+        # Automatic rules exist only for an uplink: the shared fixture's WAN has no IPv4 type.
+        fixture = ElementTree.fromstring(original)
+        ElementTree.SubElement(fixture.find("./interfaces/wan"), "ipaddr").text = "dhcp"
+        docker("exec", "-i", container, *cli, "restore", input=ElementTree.tostring(fixture))
         seed_hostname_alias(container,docker,"ClientsFromDNS",["client.nat.test"])
         seed_hostname_alias(container,docker,"UpstreamFromDNS",["upstream.nat.test"])
         page.on("request", observe)
         sign_in("page-firewall-nat-outbound-edit")
         assert page.request.get(endpoint, headers=headers).status == 403
         expect(page.get_by_role("button", name="Save mode", exact=True)).to_have_count(0)
+        list_button(page, "Add mapping")
         source = page.get_by_label("Source address", exact=True)
         source.fill("192.0.2.5/24")
         page.get_by_role("button", name="Create mapping", exact=True).click()
@@ -74,18 +80,19 @@ def exercise_outbound(page, origin, key, container, docker, evidence=None):
         expect(page.get_by_role("heading",name="Automatic rules")).to_be_visible()
         automatic = page.request.get(endpoint, headers=headers).json()["data"]["automatic_mapping"]
         assert automatic and automatic["network"] in page.locator("#content").inner_text()
+        list_button(page, "Add mapping")
         second = click("Create mapping", endpoint + "/create").json()["data"]["id"]
-        select = page.get_by_role("combobox", name="Select outbound mapping", exact=True)
-        select.select_option(second)
-        page.get_by_role("combobox", name="Mapping action", exact=True).select_option("move up")
+        rules_ready(page)
         page.once("dialog", lambda dialog: dialog.accept())
-        assert click("Update mapping",endpoint + "/manage").status == 200
+        with page.expect_response(lambda r: r.url == endpoint + "/manage" and r.request.method == "PUT") as managed:
+            record_action(page, second, "Move up").click()
+        assert managed.value.status == 200
         snapshot = page.request.get(endpoint,headers=headers).json()["data"]
         assert snapshot["mode"] == "hybrid" and [row["id"] for row in snapshot["mappings"]] == [second,first]
         stale = page.request.put(endpoint + "/manage", headers=headers | {"X-FreeSense-Command":"manageOutboundMapping"},
                                  data={"revision":listing["revision"],"operation":"remove","id":second})
         assert stale.status == 409
-        select.select_option(first)
+        rules_ready(page)
         if evidence:
             page.screenshot(path=str(evidence/"outbound-mappings.png"),full_page=True)
         cleared = page.request.put(endpoint + "/edit", headers=edit,
