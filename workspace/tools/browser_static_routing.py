@@ -168,7 +168,7 @@ def exercise_static_routing(page, origin, key, container, docker, evidence=None)
         fill_api_key(page, key)
         page.get_by_role("button", name="Sign in", exact=True).click()
         page.get_by_role("button", name="Expand all", exact=True).click()
-        sticky = page.get_by_role("checkbox", name="Use sticky connections", exact=True)
+        sticky = page.get_by_role("switch", name="Use sticky connections", exact=True)
         expect(sticky).not_to_be_checked()
         stale = page.request.get(misc, headers=auth).json()["data"]["revision"]
         sticky.check()

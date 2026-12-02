@@ -53,10 +53,24 @@
 			]
 		},
 		{
-			"name": "translations",
-			"files": ["freesense/src/usr/local/www/assets/locales/*"],
-			"mentions": "locales",
-			"tests": ["freesense/tests/web/test_general_setup.py"]
+			"name": "language files",
+			"files": [
+				"freesense/src/usr/local/share/FreeSense/lang/*",
+				"freesense-packages/*/*/files/usr/local/share/FreeSense/lang/*",
+				"freesense-packages/*/*/files/usr/local/share/FreeSense/web-packages/*",
+				"freesense/src/usr/local/FreeSense/lib/Language/*",
+				"freesense/src/usr/local/FreeSense/lib/Http/Packages/PackageRegistration.php"
+			],
+			"names": true,
+			"tests": [
+				"freesense/tests/PackageLanguageTest.php",
+				"freesense-packages/tests/PackageLanguageFilesTest.php",
+				"freesense/tests/web/test_general_setup.py",
+				"freesense/tests/web/test_language.py",
+				"freesense/tests/LanguageCatalogueTest.php",
+				"freesense/tests/LanguageCoverageTest.php",
+				"tools/tests/test_lang.py"
+			]
 		},
 		{
 			"name": "System port",

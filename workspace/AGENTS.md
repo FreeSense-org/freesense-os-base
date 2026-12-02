@@ -189,6 +189,15 @@ approved designs.
 Binding for every System and Optional Package page. The catalogue, icon table, wireframes and the ranked worst
 pages are in [page design](planning/page-design.md). Keep the approved shell, tabs and panel look; upgrade pages.
 
+- New page look (owner mockup, 2026-12-01; pilot Services > IGMP Proxy, other pages follow after the owner's
+  approval). Where it differs from the rules below, it wins on adopted pages. A page adopts it with `ui.pageIntro`
+  (breadcrumb with chevrons, concept icon, title, one-line description; status pill, one primary action, divider,
+  labelled Refresh and Help), collapsible panels open by default, boolean settings as switch rows
+  (`settingsForm({switches: true})`), a save bar only while something is unsaved (`saveWhenChanged: true`) and lists
+  as `recordList({panel})` with Add in the list toolbar. A switch never applies by itself. Details:
+  [page design](planning/page-design.md) section 3a. Layout tokens, the component for each job and the rule that every action has an icon
+  (row actions are icon buttons named with their row) are in section 3b; `layout_check.js` enforces them.
+
 - Length: a page (each tab) needs at most about two screens of scrolling at 1280x800. Longer: split into tabs
   by task (3 to 7, 1 to 2 words, icon + label, URL fragment, one Save per page), collapse rarely used options
   under `Advanced`, or use a modal editor or wizard. Never nest tabs.
@@ -216,14 +225,31 @@ pages are in [page design](planning/page-design.md). Keep the approved shell, ta
   right-aligned, one row.
 - Lists: toolbar with search and filter chips, at most 7 columns, icon row actions, empty state, paging, filters
   kept in the URL.
+- Use `data-fs-*` for new FreeSense-owned HTML hooks (for example `data-fs-record-list`
+  and `dataset.fsRecordList`). Keep existing shared component hooks when consuming them. Use
+  library-owned attributes such as `data-bs-*` only for their documented behavior. Bootstrap also
+  supplies `.fs-*` font-size utilities such as `.fs-md`. Check the vendored CSS before defining
+  a new FreeSense class with that prefix.
 - Shared components only: select, multiselect, picker, repeater, table, modal, tabs, popover come from
   `shared/ui.js`. No one-off pickers or selects; add or extend the shared component first.
-- i18n and a11y: strings through `message()`, labels fit German at 260 px with wrapping, AA contrast in dark,
+- i18n and a11y: strings through `message()` (see [User-visible text is translatable](#user-visible-text-is-translatable)), labels fit German at 260 px with wrapping, AA contrast in dark,
   light and six accents, theme tokens only, `aria` for tabs, popovers and errors.
 - Tests and evidence: each page type has a browser test for label/control alignment (1 px), no overflow at 360
   and 1280 px, tab height budget, and icon/name presence. Capture screenshots in Sidebar and Top menu layouts,
   desktop and mobile, under `test-lab/`, and note them in the page's planning note.
 - A `partial` page that gains fields is designed in the page design doc first, so it stays short.
+
+## User-visible text is translatable
+
+Every new sentence an operator reads (page text, validation and error messages, package text, console text) must be
+translatable and complete in the catalogues. The English text is the key: write whole sentences with `{placeholders}`, wrap
+browser text in `message()` at render time, raise server messages as `InvalidField`, `FormError` or
+`ManagementResponse::error` sentences, and route console text through `ConsoleText`. Add the German and Danish entries in the
+same change (`python tools/lang.py missing` lists what is missing, `add` merges translations; the Optional Package text goes
+in its own `lang/<package-id>/<code>.json`). `python tools/lang.py check`, part of `tools/check.py`, fails when a
+user-visible English text of the code has no entry. Typed console words (`REBOOT`) stay English as placeholders; boot,
+installer, logs and raw command output are not translated. Rules: [translatable text](planning/language-translatable-text.md),
+[adding a language](planning/language-adding-a-language.md), design [language system](planning/language-system.md).
 
 ## Web forms and AJAX
 

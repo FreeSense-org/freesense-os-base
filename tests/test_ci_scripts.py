@@ -47,7 +47,7 @@ class WorkflowRules(unittest.TestCase):
     def test_the_committed_workflows_pass(self):
         for path in sorted(WORKFLOWS.glob("*.yml")):
             self.assertEqual([], workflow_lint.lint(path.read_text(encoding="utf-8"), build=path.name == "v2-build.yml",
-                                                    publish=path.name == "v2-publish.yml"), path.name)
+                                                    publish=path.name in ("v2-publish.yml", "v2-publish-optional.yml")), path.name)
 
     def test_publication_and_credentials_are_refused(self):
         self.assertEqual([], workflow_lint.lint(CLEAN))
@@ -130,20 +130,22 @@ class WorkflowRules(unittest.TestCase):
 
     def test_publication_is_asked_for_and_follows_the_smoke_tests(self):
         build = (WORKFLOWS / "v2-build.yml").read_text(encoding="utf-8")
-        call = "    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && inputs.publish && !inputs.nightly\n"
+        call = ("    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && inputs.publish && !inputs.nightly"
+                " && !cancelled() && needs.check.result == 'success' && needs.image.result == 'success' && needs.cloud.result == 'success'\n")
         self.assertEqual(1, build.count(call))
-        self.assertEqual(1, build.count("id-token"))
+        self.assertEqual(2, build.count("id-token"))
         for old, new in ((call, call.replace(" && !inputs.nightly", "")),
                          (call, call.replace("&& inputs.publish", "&& inputs.upload_iso")),
-                         ("needs: [check, image, cloud]\n", "needs: [check, image]\n"),
+                         ("    uses: ./.github/workflows/v2-publish-optional.yml\n", "    uses: ./.github/workflows/other.yml\n"),
+                         ("needs: [check, sign]\n    permissions:", "needs: [check]\n    permissions:"),
                          ("    uses: ./.github/workflows/v2-publish.yml\n", "    uses: ./.github/workflows/other.yml\n"),
                          ("  gate-cloud:\n", "  gate-cloud:\n    permissions:\n      id-token: write\n")):
             self.assertIn(old, build)
             self.assertTrue(workflow_lint.lint(build.replace(old, new, 1), build=True), new)
         inputs = build.split("\npermissions:")[0]
         self.assertRegex(inputs, r"publish:\n        description: [^\n]+\n        type: boolean\n        default: false")
-        # GitHub's long-standing limit of workflow_dispatch inputs.
-        self.assertLessEqual(len(re.findall(r"^      [a-z_]+:$", inputs, re.M)), 10)
+        # GitHub workflow_dispatch accepts up to 25 inputs.
+        self.assertLessEqual(len(re.findall(r"^      [a-z_]+:$", inputs, re.M)), 25)
 
     def test_the_dispatcher_may_only_start_runs(self):
         text = CLEAN.replace("contents: read", "contents: read\n  actions: write")
@@ -321,10 +323,12 @@ class Stages(unittest.TestCase):
         self.assertIn("check", driver_stages.stages_of(COMPONENT / "build/build"))
 
     def test_pin_report_changes_nothing(self):
-        lock = {"freebsd_source": {"url": "u", "commit": "a" * 40}, "builder_image": {"url": "https://example.test/image"}}
-        lines = pin_report.report(lock, head=lambda url: "b" * 40, available=lambda url: False)
+        lock = {"freebsd_source": {"url": "u", "commit": "a" * 40}, "builder_image": {"url": "https://example.test/image"},
+                "freebsd_base": {"url": "https://example.test/pkgbase.tar"}}
+        lines = pin_report.report(lock, head=lambda url: "b" * 40, available=lambda url: url.endswith("/image"))
         self.assertIn("newer", "\n".join(lines))
-        self.assertIn("GONE", "\n".join(lines))
+        self.assertIn("| builder image | image | reachable |", lines)
+        self.assertIn("| FreeBSD pkgbase archive | pkgbase.tar | unreachable: check the upstream or the local mirror |", lines)
 
 
 if __name__ == "__main__":

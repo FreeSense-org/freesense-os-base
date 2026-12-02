@@ -1,4 +1,4 @@
-"""Verify optional node membership and its independent System menu grant in Chromium."""
+"""Verify built-in node membership and its independent System menu grant in Chromium."""
 # Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
 from xml.etree import ElementTree
 import base64
@@ -13,7 +13,6 @@ from playwright.sync_api import expect
 def exercise_fleet(page, origin, credential, container, docker, evidence=None):
     cli = ['php','/check/prefix/sbin/freesense-config']
     original = docker('exec',container,*cli,'backup')
-    docker('exec',container,'cp','-R','/optional/sysutils/FreeSense-pkg-Fleet/files/usr/local/.','/check/prefix/')
     auth = {'Authorization':'Bearer '+credential}
     endpoint = origin+'/api/v1/packages/fleet'
     link = page.get_by_role('link',name='System: Central Management',exact=True)

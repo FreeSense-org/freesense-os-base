@@ -52,7 +52,7 @@ def exercise_telegraf(page, origin, key, container, docker, evidence=None):
         page.get_by_role('button', name='Sign in', exact=True).click()
         expect(page.locator('#workspace')).to_be_visible()
         menu_link(page, 'Services', 'Services: Telegraf').click()
-        page.get_by_role('checkbox', name='Enable', exact=True).check()
+        page.get_by_role('switch', name='Enable', exact=True).check()
         page.get_by_role('button', name='Save', exact=True).click()
         expect(page.locator('[data-error-for="host"]')).not_to_be_empty()
         page.get_by_role('combobox', name='Telegraf Output').select_option('graphite')
@@ -62,7 +62,7 @@ def exercise_telegraf(page, origin, key, container, docker, evidence=None):
         page.get_by_label('Update Interval').fill('15')
         page.get_by_label('Graphite Prefix').fill('firewall')
         page.get_by_label('Graphite Timeout').fill('3')
-        page.get_by_role('checkbox', name='Enable Netstat Monitor').check()
+        page.get_by_role('switch', name='Enable Netstat Monitor').check()
         save()
         expect(page.get_by_role('button', name='Apply', exact=True)).to_be_visible()
         graph = detail()['values']
@@ -109,7 +109,7 @@ def exercise_telegraf(page, origin, key, container, docker, evidence=None):
         expect(page.get_by_label('InfluxDB Password')).to_be_hidden()
         save()
         assert not detail()['values']['hasPassword']
-        page.get_by_role('checkbox', name='Enable', exact=True).uncheck()
+        page.get_by_role('switch', name='Enable', exact=True).uncheck()
         save()
         expect(page.get_by_role('button', name='Apply', exact=True)).to_be_visible()
         configure('page-services-telegraf', 'packages.telegraf:read')

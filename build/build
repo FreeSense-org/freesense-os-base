@@ -29,8 +29,9 @@ stage are in out/logs.
 
 --sign-key FILE signs the repository after the repo stage (build/sign-repo); without it the repository stays as it is.
 --public-key FILE is the key a signed repository is verified with (default keys/freesense-2.0-pkg.pub).
---mirror DIR may hold freebsd-src.git, freebsd-ports.git, intel-ipsec-mb.git, packagesite.pkg, distfiles and packages;
-commits and checksums still decide.
+--mirror DIR may hold freebsd-src.git, freebsd-ports.git, intel-ipsec-mb.git, packagesite.pkg, distfiles and packages.
+For an expired FreeBSD pkgbase snapshot, place the original archive at the top level of DIR under the filename from
+lock.json freebsd_base.url. The base stage verifies freebsd_base.sha256 before extracting any packages.
 Environment: FREESENSE_BUILD_ID (X.Y.Z-dev.YYYYMMDD.N, names packages and ISO), FREESENSE_JOBS, FREESENSE_VM_CPUS,
 FREESENSE_VM_MEMORY_MB, FREESENSE_VM_PROFILE (runner: 4 CPUs, 12 GiB, as a GitHub-hosted runner), FREESENSE_VM_TIMEOUT, FREESENSE_MIN_FREE_GIB, FREESENSE_BUILDER_IMAGE (local .qcow2.xz), FREESENSE_VM_DISK (a .qcow2 kept between runs, with the
 obj tree; persistent machines only).
@@ -198,10 +199,13 @@ def stage_inputs(context: Context, stage: str) -> dict:
         files = [BUILD / "smoke.py"]
         values = {"iso": stages.record(context, "iso")}
     elif stage == "optional":
-        files = [BUILD / "optional", BUILD / "guest/optional.sh", BUILD / "packages.py", *optional_files(context.workspace)]
+        files = [BUILD / "optional", BUILD / "guest/optional.sh", BUILD / "packages.py", BUILD / "base-provides.json",
+                 *optional_files(context.workspace)]
+        module = stages.optional_module()
+        chosen = module.selected(context, context.workspace, module.published(context.workspace))
         values = {"lock": {name: lock[name] for name in ("freebsd_source", "builder_image", "packages", "ports_source",
                                                            "custom_ports", "php")},
-                  "packages": stages.record(context, "check")["packages"]}
+                  "packages": packages.manifest(chosen["register"]), "extra": packages.manifest(chosen["extra"])}
     elif stage == "cloud":
         files = [BUILD / "guest/cloud.sh", installer]
         catalogue = context.out / "repo/packagesite.pkg"
@@ -213,6 +217,8 @@ def stage_inputs(context: Context, stage: str) -> dict:
     else:
         files = [BUILD / "smoke_cloud.py", BUILD / "smoke.py", BUILD / "vm.py"]
         values = {"cloud": stages.record(context, "cloud")}
+    if stage in ("iso", "cloud"):
+        values["pkg2_optional_snapshot"] = os.environ.get("FREESENSE_PKG2_SNAPSHOT") or None
     # Names relative to the workspace, so the same inputs give the same key on the host and in the build VM.
     values["files"] = {path.resolve().relative_to(context.workspace).as_posix(): source.sha256(path) if path.is_file() else None
                        for path in files}

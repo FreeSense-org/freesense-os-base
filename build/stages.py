@@ -384,6 +384,18 @@ def signed(repository: Path) -> bool:
     return any(name.endswith((".sig", ".pub")) or name in ("signature", "pubkey") for name in listed)
 
 
+def optional_snapshot(context, is_signed: bool) -> str | None:
+    """The publish job supplies a verified immutable digest. Unsigned and ordinary builds have no remote profile."""
+    digest = os.environ.get("FREESENSE_PKG2_SNAPSHOT")
+    if not digest:
+        return None
+    if not re.fullmatch(r"[a-f0-9]{64}", digest):
+        raise ValueError("invalid pkg2 Optional Package snapshot digest")
+    if not is_signed or context.lock["target"] != "amd64" or context.public_key.read_bytes() != PUBLIC_KEY.read_bytes():
+        raise ValueError("a pkg2 snapshot requires signed amd64 media with the pinned FreeSense repository key")
+    return digest
+
+
 def iso_name(system_package: str, target: str, build_id: str | None) -> str:
     found = re.fullmatch(r"FreeSense-system-(?:php\d+-)?([0-9][0-9a-z._]*)\.pkg", system_package)
     if not found:
@@ -404,6 +416,7 @@ def iso(context) -> None:
             raise ValueError("the repository is not signed; sign it (build/sign-repo) before the iso stage")
         print("    WARNING: the repository is not signed; this ISO installs without verifying it (test builds only)", flush=True)
     build_id = os.environ.get("FREESENSE_BUILD_ID")
+    snapshot = optional_snapshot(context, is_signed)
     name = iso_name(system[0], context.lock["target"], build_id)
     target = fresh(context.out / "iso")
     scratch = fresh(context.work / "iso-work")
@@ -415,7 +428,7 @@ def iso(context) -> None:
     digest = source.sha256(target / name)
     (target / "SHA256SUMS").write_text(f"{digest}  {name}\n", encoding="utf-8", newline="\n")
     manifest = {"schema": "freesense.build-manifest/v1", "build_id": build_id, "iso": name, "sha256": digest,
-                "size": (target / name).stat().st_size, "label": LABEL, "repository_signed": is_signed,
+                "size": (target / name).stat().st_size, "label": LABEL, "repository_signed": is_signed, "pkg2_optional_snapshot": snapshot,
                 "repository_key_sha256": source.sha256(context.public_key) if is_signed else None,
                 "inputs": {"freebsd_commit": context.lock["freebsd_source"]["commit"],
                            "ports_commit": context.lock["ports_source"]["commit"],
@@ -501,6 +514,7 @@ def cloud(context) -> None:
     if not is_signed and os.environ.get("FREESENSE_REQUIRE_SIGNED"):
         raise ValueError("the repository is not signed; sign it (build/sign-repo) before the cloud stage")
     build_id = os.environ.get("FREESENSE_BUILD_ID")
+    snapshot = optional_snapshot(context, is_signed)
     prefix = iso_name(system[0], context.lock["target"], build_id)[:-len(".iso")]
     scratch = fresh(context.work / "cloud-work")
     repository = fresh(scratch / "repo")
@@ -523,7 +537,7 @@ def cloud(context) -> None:
                                        newline="\n")
     manifest = {"schema": "freesense.cloud-image/v1", "build_id": build_id, "architecture": context.lock["target"],
                 "firmware": ["bios", "uefi"], "virtual_size_gib": CLOUD_SIZE_GIB, "files": files,
-                "repository_signed": is_signed, "installed_packages": packages_installed,
+                "repository_signed": is_signed, "pkg2_optional_snapshot": snapshot, "installed_packages": packages_installed,
                 "inputs": {"freebsd_commit": context.lock["freebsd_source"]["commit"],
                            "ports_commit": context.lock["ports_source"]["commit"],
                            "pkgbase_sha256": context.lock["freebsd_base"]["sha256"],

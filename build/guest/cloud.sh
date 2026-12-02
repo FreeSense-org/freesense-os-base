@@ -47,7 +47,8 @@ into() { "$pkg" --rootdir "$root" --repo-conf-dir "$work/repos" -o IGNORE_OSVERS
 into update -f
 into install -y -r FreeSense "$@"
 
-for file in boot/loader.efi boot/pmbr boot/gptboot boot/gptzfsboot boot/kernel/kernel boot/kernel/zfs.ko sbin/growfs etc/rc.d/growfs \
+for file in sbin/fsck sbin/fsck_ufs etc/rc.d/fsck \
+	boot/loader.efi boot/pmbr boot/gptboot boot/gptzfsboot boot/kernel/kernel boot/kernel/zfs.ko sbin/growfs etc/rc.d/growfs \
 	usr/local/bin/cloud-init usr/local/etc/rc.d/cloudinitlocal usr/local/etc/rc.d/freesense_cloud usr/local/sbin/freesense-cloud \
 	usr/local/etc/rc.d/freesense_cloud_media usr/local/etc/rc.d/freesense_cloud_late etc/rc.initial \
 	usr/local/FreeSense/lib/Installer/CloudImage.php usr/local/bin/qemu-ga usr/local/etc/rc.d/qemu-guest-agent \
@@ -65,6 +66,13 @@ pw -R "$root" lock root
 if [ "$key" != - ]; then
 	mkdir -p "$root${keypath%/*}"
 	install -m 0644 "$key" "$root$keypath"
+fi
+if [ -n "${FREESENSE_PKG2_SNAPSHOT:-}" ]; then
+	[ -s "$root$keypath" ] || die "pkg2 snapshot requires the signing key"
+	mkdir -p "$root/usr/local/etc/pkg/repos"
+	# shellcheck disable=SC2016 # PHP inside the installed root renders the same profile the installer writes.
+	chroot "$root" /usr/local/bin/php -r 'require "/usr/local/FreeSense/autoload.php"; echo \FreeSense\Installer\PackageInstaller::optionalRepositoryConfiguration($argv[1]);' \
+		"$FREESENSE_PKG2_SNAPSHOT" > "$root/usr/local/etc/pkg/repos/FreeSense-optional.conf"
 fi
 pkg_list=$out/packages.txt
 into query '%n %v' | sort > "$pkg_list"

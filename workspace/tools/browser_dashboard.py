@@ -107,7 +107,7 @@ def exercise_dashboard(page, origin, key, container, docker, evidence):
         card('Interfaces').get_by_role('button',name=OPTIONS).click()
         card('Interfaces').get_by_role('menuitem',name='Settings…',exact=True).click()
         settings=page.get_by_role('dialog',name='Interfaces settings')
-        settings.get_by_role('checkbox',name='Show interfaces without link').uncheck()
+        settings.get_by_role('switch',name='Show interfaces without link').uncheck()
         saving(lambda: settings.get_by_role('button',name='Save',exact=True).click())
         configured=choose('Interfaces','Collapse')
         assert [r['type'] for r in configured['widgets']]==['quick-actions','interfaces','dhcp-leases']

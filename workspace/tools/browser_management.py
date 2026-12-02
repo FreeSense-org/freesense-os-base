@@ -264,7 +264,7 @@ def exercise_dhcp(page, name, evidence):
     assert not initial["enabled"] and initial["cidr"] == "192.0.2.1/24" and initial["device"] == "em0"
     save = page.get_by_role("button", name="Save DHCP settings", exact=True)
     form = page.locator("form").filter(has=save)
-    enabled = form.get_by_role("checkbox", name="Enable DHCP server on this interface", exact=True)
+    enabled = form.get_by_role("switch", name="Enable DHCP server on this interface", exact=True)
     start = form.get_by_label("First pool address", exact=True)
     end = form.get_by_label("Last pool address", exact=True)
     gateway = form.get_by_label("Router IPv4 address", exact=True)
@@ -345,7 +345,7 @@ def exercise_dns(page, name, evidence):
     expect(form.get_by_text("Choose distinct list items.", exact=True)).to_be_visible()
     assert not requests, "Equivalent IPv6 upstreams reached PHP"
     form.get_by_role("button", name="Remove", exact=True).last.click()
-    tls = form.get_by_role("checkbox", name="Use DNS over TLS", exact=True)
+    tls = form.get_by_role("switch", name="Use DNS over TLS", exact=True)
     tls.check()
     address.fill("2001:0db8::53#Dot.Example.")
     with page.expect_response(writes) as updated:
@@ -555,7 +555,7 @@ def exercise_icmp(page, name, existing, evidence):
     assert result.value.status == 200 and refreshed.value.json()["data"]["rules"][1]["family"] == "inet6"
     open_rule(page, 2)
     expect(rule.get_by_role("combobox", name="Address family", exact=True)).to_have_value("inet6")
-    rule.get_by_role("checkbox", name="Log matching traffic", exact=True).check()
+    rule.get_by_role("switch", name="Log matching traffic", exact=True).check()
     with page.expect_response(lambda response: response.url.endswith(endpoint) and response.request.method == "GET") as reread:
         with page.expect_response(lambda response: response.url.endswith(endpoint) and response.request.method == "PUT") as saved:
             save_rule(page).click()

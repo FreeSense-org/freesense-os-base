@@ -47,7 +47,7 @@ def exercise_zabbix_agent(page, origin, key, container, docker, evidence=None):
         page.get_by_role('button', name='Sign in', exact=True).click()
         expect(page.locator('#workspace')).to_be_visible()
         menu_link(page, 'Services', 'Services: Zabbix Agent 7.0 LTS').click()
-        page.get_by_role('checkbox', name='Enable', exact=True).check()
+        page.get_by_role('switch', name='Enable', exact=True).check()
         page.get_by_role('button', name='Save', exact=True).click()
         expect(page.locator('[data-error-for="servers"]')).not_to_be_empty()
         page.get_by_role('group', name='Server', exact=True).get_by_role('button', name='Add item').click()

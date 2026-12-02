@@ -83,7 +83,16 @@ class DriverTests(unittest.TestCase):
             for name in ("packages", "base", "deps", "freesense", "optional", "cloud"):
                 write(out / f"{name}.json", json.dumps({"packages": [name]}))
             context = SimpleNamespace(work=work, out=out, workspace=COMPONENT.parent, lock=LOCK, public_key=stages.PUBLIC_KEY)
-            inputs = {name: driver.stage_inputs(context, name) for name in ("optional", "cloud", "cloud-smoke")}
+            module = stages.optional_module()
+            dep = {"version": "1", "origin": "test/lib", "repopath": "All/lib-1.pkg", "sum": "1" * 64, "pkgsize": 1}
+            selected = {"register": {"lib": dep}, "extra": {"lib": dep}}
+            with unittest.mock.patch.object(module, "selected", return_value=selected), \
+                    unittest.mock.patch.object(stages, "optional_module", return_value=module):
+                inputs = {name: driver.stage_inputs(context, name) for name in ("optional", "cloud", "cloud-smoke")}
+                key = driver.stage_key(context, "optional")
+                dep["sum"] = "2" * 64
+                self.assertNotEqual(key, driver.stage_key(context, "optional"))
+            self.assertEqual(source.sha256(BUILD / "base-provides.json"), inputs["optional"]["files"]["freesense-os-base/build/base-provides.json"])
             self.assertIn("freesense-packages/publish.list", inputs["optional"]["files"])
             self.assertFalse([name for name in inputs["optional"]["files"] if name.startswith("freesense-packages/tests/")])
             self.assertIn("freesense-os-base/build/guest/cloud.sh", inputs["cloud"]["files"])
@@ -116,6 +125,29 @@ class StageTests(unittest.TestCase):
             "freesense": ["FreeSense-system-2.0.0.a.1.pkg", "FreeSense-cloud-init-2.0.0.pkg"],
             "optional": ["FreeSense-pkg-Qemu-Guest-Agent-1.0.0_2.pkg", "FreeSense-pkg-Open-VM-Tools-1.0.0_1.pkg",
                          "qemu-guest-agent-11.1.3_1.pkg"]}
+
+    def test_only_qualified_signed_amd64_images_can_embed_a_pkg2_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            context = self.results(Path(tmp), self.MADE)
+            digest = "b" * 64
+            with unittest.mock.patch.dict(stages.os.environ, FREESENSE_PKG2_SNAPSHOT=""):
+                self.assertIsNone(stages.optional_snapshot(context, False))
+                unsigned_key = driver.stage_key(context, "cloud")
+            with unittest.mock.patch.dict(stages.os.environ, FREESENSE_PKG2_SNAPSHOT=digest):
+                self.assertEqual(digest, stages.optional_snapshot(context, True))
+                self.assertNotEqual(unsigned_key, driver.stage_key(context, "cloud"))
+                with self.assertRaises(ValueError):
+                    stages.optional_snapshot(context, False)
+                context.lock = dict(LOCK, target="arm64")
+                with self.assertRaises(ValueError):
+                    stages.optional_snapshot(context, True)
+                context.lock = LOCK
+                context.public_key = write(Path(tmp) / "another.pub")
+                with self.assertRaises(ValueError):
+                    stages.optional_snapshot(context, True)
+            with unittest.mock.patch.dict(stages.os.environ, FREESENSE_PKG2_SNAPSHOT=digest + "/"):
+                with self.assertRaisesRegex(ValueError, "digest"):
+                    stages.optional_snapshot(context, True)
 
     def test_the_image_repository_holds_what_every_stage_made(self):
         with tempfile.TemporaryDirectory() as tmp:

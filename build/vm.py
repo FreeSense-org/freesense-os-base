@@ -311,7 +311,7 @@ RESULTS = ["state", "out", "cache/catalogue", "cache/distfiles"]
 TREE = ["freesense", "freesense-native", "freesense-system-ports", "freesense-os-base", "freesense-packages"]
 # Free space on the host, by the stages that run: the image, the VM's disks and the results (twice, in transit).
 NEEDED_GIB = {"base": 25, "cloud": 40, "other": 20}
-PASSED_ON = ("FREESENSE_BUILD_ID", "FREESENSE_JOBS", "FREESENSE_REQUIRE_SIGNED")
+PASSED_ON = ("FREESENSE_BUILD_ID", "FREESENSE_JOBS", "FREESENSE_REQUIRE_SIGNED", "FREESENSE_PKG2_SNAPSHOT")
 
 
 def run_stages(context, last: str, forced_from: str | None, builds_base: bool) -> None:

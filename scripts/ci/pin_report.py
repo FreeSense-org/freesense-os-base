@@ -40,13 +40,14 @@ def report(lock: dict, head=remote_head, available=reachable) -> list[str]:
             continue
         state = "same" if newest == entry["commit"] else f"{newest[:12]} (newer default branch head)"
         lines.append(f"| {name} | {entry['commit'][:12]} | {state} |")
-    downloads = {"builder image": lock.get("builder_image", {}).get("url")}
+    downloads = {"builder image": lock.get("builder_image", {}).get("url"),
+                 "FreeBSD pkgbase archive": lock.get("freebsd_base", {}).get("url")}
     for name, entry in lock.get("kernel_contrib", {}).items():
         if "urls" in entry:
             downloads[name] = entry["urls"][0]
     for name, url in downloads.items():
         if url:
-            state = "still downloadable" if available(url) else "GONE: archive it or move the pin"
+            state = "reachable" if available(url) else "unreachable: check the upstream or the local mirror"
             lines.append(f"| {name} | {url.rsplit('/', 1)[-1]} | {state} |")
     return lines
 

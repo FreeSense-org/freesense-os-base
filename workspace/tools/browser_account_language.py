@@ -56,11 +56,11 @@ def exercise_account_language(page, origin, key, container, docker, evidence):
     try:
         config()
         loads = []
-        page.on('request',lambda req:loads.append('de_DE') if req.url==origin+'/assets/locales/de.js' else None)
+        page.on('request',lambda req:loads.append('de_DE') if req.url.startswith(origin+'/api/v1/language') and 'de_DE' in req.url else None)
         login(key)
         language = page.get_by_role('combobox',name='Language',exact=True)
         expect(language).to_have_value('')
-        expect(language.locator('option')).to_have_text(['System default','English','German (Germany)'])
+        expect(language.locator('option')).to_have_text(['System default','English','Dansk (machine translated)','Deutsch'])
         assert not loads
         set_language('Language','de_DE','Save')
         expect(root).to_have_attribute('lang','de-DE')
@@ -112,7 +112,7 @@ def exercise_account_language(page, origin, key, container, docker, evidence):
         page.locator('nav [data-home]').click()
         expect(page.get_by_role('heading',name='Dashboard',exact=True)).to_be_visible()
         expect(page.get_by_role('button',name='Widget hinzufügen',exact=True)).to_be_visible()
-        assert loads==['de_DE'] and page.locator('#content').get_attribute('lang')=='en'
+        assert loads and set(loads)=={'de_DE'} and page.locator('#content').get_attribute('lang')=='en'
         page.locator('#account-toggle').click()
         page.get_by_role('button',name='Abmelden',exact=True).click()
         expect(page.get_by_role('button',name='Sign in',exact=True)).to_be_visible()
@@ -135,7 +135,7 @@ def exercise_account_language(page, origin, key, container, docker, evidence):
         assert page.request.put(prefs,headers=auth(key,'saveAccountAppearance'),data={'revision':current['revision'],'language':'../../elsewhere'}).status==422
         # A page route: fill_api_key may already route '**/*' on the page, and page routes win over context routes
         # (the newest page route runs first).
-        page.route(origin+'/assets/locales/de.js',lambda route:route.abort())
+        page.route(origin+'/api/v1/language*',lambda route:route.abort())
         login(key)
         expect(root).to_have_attribute('lang','en-US')
         expect(page.get_by_role('combobox',name='Language',exact=True)).to_have_value('de_DE')

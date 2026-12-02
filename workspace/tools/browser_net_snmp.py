@@ -54,7 +54,7 @@ def exercise_net_snmp(page, origin, credential, container, docker, evidence=None
         expect(page.locator('#workspace')).to_be_visible()
         menu_link(page, 'Services', 'Services: SNMP (NET-SNMP)').click()
         general = section('General Settings')
-        general.get_by_role('checkbox', name='Enable snmpd').check()
+        general.get_by_role('switch', name='Enable snmpd').check()
         general.get_by_role('button', name='Save', exact=True).click()
         expect(general.locator('[data-error-for="bindings"]')).not_to_be_empty()
         available = next(row for row in before['availableBindings'] if row['transport'] == 'udp')
@@ -86,7 +86,7 @@ def exercise_net_snmp(page, origin, credential, container, docker, evidence=None
         assert detail()['values']['host'] == {label.lower(): value for label, value in host_fields.items()}
 
         page.get_by_role('link', name='Users', exact=True).click()
-        page.get_by_role('button', name='Add user').click()
+        page.locator("[data-toolbar]").get_by_role('button', name='Add user').click()
         user = section('Add user')
         user.get_by_label('User name').fill('test-monitor')
         user.get_by_label('Description').fill('Synthetic monitoring user')
@@ -112,7 +112,7 @@ def exercise_net_snmp(page, origin, credential, container, docker, evidence=None
         assert [row['name'] for row in after_user['users']] == ['test-monitor']
 
         page.get_by_role('link', name='Communities', exact=True).click()
-        page.get_by_role('button', name='Add community', exact=True).click()
+        page.locator("[data-toolbar]").get_by_role('button', name='Add community', exact=True).click()
         editor = section('Add community')
         editor.get_by_label('Community name').fill(community)
         editor.get_by_label('Description', exact=True).fill('Synthetic v2c')

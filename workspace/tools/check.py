@@ -265,6 +265,9 @@ def php_checks(component: Path, paths: list[Path], appliance: bool, modes: dict[
             # Package tests consume the real installed System API from a sibling checkout.
             library = Path("src/usr/local/FreeSense")
             shutil.copytree(ROOT / SYSTEM / library, stage / SYSTEM / library)
+            # ... and the core language files that the package language test reads next to the package files.
+            core_lang = Path("src/usr/local/share/FreeSense/lang/core")
+            shutil.copytree(ROOT / SYSTEM / core_lang, stage / SYSTEM / core_lang)
             # ... and the shared fakes of the typed system facts that those tests inject.
             fakes = stage / SYSTEM / "tests"
             fakes.mkdir(parents=True, exist_ok=True)

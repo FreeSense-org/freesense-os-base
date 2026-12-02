@@ -167,6 +167,10 @@ def request_json(request: urllib.request.Request, what: str, fetcher, pause=time
 class Session:
     """The temporary credential. It stays in this process and the aws commands it starts."""
 
+    role = ROLE
+    bucket = BUCKET
+    prefix = PREFIX
+
     def __init__(self, environment: dict, fetcher=fetch, now=lambda: datetime.now(timezone.utc), say=print):
         self.environment, self.fetcher, self.now, self.say = environment, fetcher, now, say
         self.values, self.expires = None, None
@@ -185,14 +189,14 @@ class Session:
                                                        headers={"Authorization": f"Bearer {token}"}),
                                 "the GitHub OIDC endpoint", self.fetcher)["value"]
         answer = request_json(urllib.request.Request(
-            BROKER, data=json.dumps({"schema_version": REQUEST_SCHEMA, "role": ROLE}).encode(), method="POST",
+            BROKER, data=json.dumps({"schema_version": REQUEST_SCHEMA, "role": self.role}).encode(), method="POST",
             headers={"Authorization": f"Bearer {identity}", "Content-Type": "application/json", "Accept": "application/json",
                      "User-Agent": "freesense-v2-publish"}), "the credential broker", self.fetcher)
         # Mask before anything else can print them.
         for name in ("access_key_id", "secret_access_key", "session_token"):
             require(isinstance(answer.get(name), str) and answer[name] and "\n" not in answer[name], f"the broker answer has no {name}")
             self.say(f"::add-mask::{answer[name]}")
-        for name, wanted in (("schema_version", RESPONSE_SCHEMA), ("endpoint", ENDPOINT), ("bucket", BUCKET), ("prefix", PREFIX),
+        for name, wanted in (("schema_version", RESPONSE_SCHEMA), ("endpoint", ENDPOINT), ("bucket", self.bucket), ("prefix", self.prefix),
                              ("region", "auto")):
             require(answer.get(name) == wanted, f"the broker answered with another {name}")
         expires = datetime.fromisoformat(str(answer.get("expires_at")).replace("Z", "+00:00"))
@@ -204,7 +208,7 @@ class Session:
 
 
 def head(key: str, session: Session, run) -> dict | None:
-    status, output = run(["s3api", "head-object", "--bucket", BUCKET, "--key", key, "--endpoint-url", ENDPOINT],
+    status, output = run(["s3api", "head-object", "--bucket", session.bucket, "--key", key, "--endpoint-url", ENDPOINT],
                          session.credentials())
     return json.loads(output) if status == 0 else None
 
@@ -215,25 +219,27 @@ def same(found: dict, path: Path, digest: str) -> bool:
 
 def upload(build_id: str, objects: list, session: Session, run=aws, say=print) -> list[str]:
     """Put each object that is not there yet. An object with other content is never replaced."""
-    keys = []
-    for name, path, digest in objects:
+    for name, _, _ in objects:
         require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name), f"unexpected object name {name}")
-        key = f"{RELEASES}/{build_id}/{name}"
-        keys.append(key)
-        found = head(key, session, run)
-        if found is not None:
-            require(same(found, path, digest), f"{key} exists with other content; nothing is replaced")
-            say(f"already there: {key}")
-            continue
-        status, output = run(["s3api", "put-object", "--bucket", BUCKET, "--key", key, "--body", str(path),
-                              "--endpoint-url", ENDPOINT, "--if-none-match", "*", "--cache-control", CACHE,
-                              "--content-type", TYPES.get(path.suffix, "application/octet-stream"),
-                              "--metadata", f"sha256={digest}"], session.credentials())
-        found = head(key, session, run)
-        # A put whose answer was lost, or that met an identical object, has still succeeded.
-        require(found is not None and same(found, path, digest), f"uploading {key} failed (status {status}): {output.strip()[-300:]}")
-        say(f"uploaded: {key}")
-    return keys
+    return [put_immutable(f"{RELEASES}/{build_id}/{name}", path, digest, session, run, say)
+            for name, path, digest in objects]
+
+
+def put_immutable(key: str, path: Path, digest: str, session: Session, run=aws, say=print) -> str:
+    """One conditional PUT, also when a prior attempt finished without acknowledging the upload."""
+    found = head(key, session, run)
+    if found is not None:
+        require(same(found, path, digest), f"{key} exists with other content; nothing is replaced")
+        say(f"already there: {key}")
+        return key
+    status, output = run(["s3api", "put-object", "--bucket", session.bucket, "--key", key, "--body", str(path),
+                     "--endpoint-url", ENDPOINT, "--if-none-match", "*", "--cache-control", CACHE,
+                     "--content-type", TYPES.get(path.suffix, "application/octet-stream"),
+                     "--metadata", f"sha256={digest}"], session.credentials())
+    found = head(key, session, run)
+    require(found is not None and same(found, path, digest), f"uploading {key} failed (status {status}): {output.strip()[-300:]}")
+    say(f"uploaded: {key}")
+    return key
 
 
 def main() -> None:

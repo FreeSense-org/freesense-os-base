@@ -100,14 +100,19 @@ def plan(workspace: Path, lock: dict, catalogue: dict, base: dict, origins: list
             "extra": {name: entry for name, entry in optional["catalogue"].items() if name not in system["catalogue"]}}
 
 
+def selected(context, workspace: Path, origins: list[str]) -> dict:
+    """Resolve the same package set for the cache key and the native build."""
+    archive = context.catalogue()
+    text = subprocess.run(["tar", "-xOf", str(archive), "packagesite.yaml"], check=True, capture_output=True).stdout
+    base = json.loads((BUILD / "base-provides.json").read_text(encoding="utf-8"))
+    return plan(workspace, context.lock, packages.read_catalogue(text.decode("utf-8")), base, origins)
+
+
 def inside(context, workspace: Path) -> None:
     """On the pinned FreeBSD host."""
     stages.require_builder(context)
     origins, lock = published(workspace), context.lock
-    archive = context.catalogue()
-    text = subprocess.run(["tar", "-xOf", str(archive), "packagesite.yaml"], check=True, capture_output=True).stdout
-    base = json.loads((BUILD / "base-provides.json").read_text(encoding="utf-8"))
-    chosen = plan(workspace, lock, packages.read_catalogue(text.decode("utf-8")), base, origins)
+    chosen = selected(context, workspace, origins)
 
     deps = stages.fresh(context.work / "optional-deps")
     files = {}
@@ -212,15 +217,22 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--work", type=Path, default=BUILD.parents[1] / "local-output" / "build")
     parser.add_argument("--mirror", type=Path)
+    parser.add_argument("--reuse", action="store_true", help="reuse the independently keyed Optional stage of a checked build")
+    parser.add_argument("--force", action="store_true", help="refresh the keyed stage even when its inputs are unchanged")
     parser.add_argument("--sign-key", type=Path, help="sign the repository with this private key")
     parser.add_argument("--public-key", type=Path, help="the public key that verifies the signature")
     args = parser.parse_args()
     if bool(args.sign_key) != bool(args.public_key):
         parser.error("--sign-key and --public-key go together")
+    if args.force and not args.reuse:
+        parser.error("--force requires --reuse")
     work = args.work.resolve()
     linux = sys.platform.startswith("linux")
-    context = driver().Context(work, args.mirror.resolve() if args.mirror else None, not (work / "cache/catalogue/packagesite.pkg").is_file())
-    if not linux:
+    build = driver()
+    context = build.Context(work, args.mirror.resolve() if args.mirror else None, not (work / "cache/catalogue/packagesite.pkg").is_file())
+    if args.reuse:
+        build.run_stages(context, "optional", "optional" if args.force else None, first="optional")
+    elif not linux:
         inside(context, context.workspace)
     else:
         in_vm(context, context.mirror)

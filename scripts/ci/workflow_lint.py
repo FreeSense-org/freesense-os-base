@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """The rules every FreeSense 2.0 workflow follows: build only, nothing published, GitHub-hosted runners.
 
-The one exception to "nothing published" and to "no OIDC token" is v2-publish.yml: it is callable only, its single job
-`publish` runs on a GitHub-hosted runner for a dispatch of the 2.0 branch in the environment publish-2.0 with
-id-token: write, and uses only checkout and download-artifact. v2-build.yml may call it from its job `publish` only,
-after the jobs check, image and cloud, for publish=true and never for the nightly; that job grants id-token: write.
+The image and Optional publishers are callable workflows. Each has one GitHub-hosted publish job using the
+publish-2.0 environment and a short-lived OIDC identity. The build calls the image publisher after smoke tests
+for publish=true, and the Optional publisher after signing and qualification for publish_optional=true.
+Both require an explicit 2.0 branch dispatch and exclude nightlies.
 
 usage: workflow_lint.py [--dispatcher FILE ...] PATH...
 
@@ -55,13 +55,14 @@ RUNNER_ONLY_TRIGGER = ["workflow_dispatch"]
 IMAGES = re.compile(r"\.(iso|img|raw|qcow2|vmdk|pkg)\b|work/out/(cloud|iso)(/\*+)?\s*$", re.IGNORECASE | re.MULTILINE)
 # The publication exception.
 PUBLISH_WORKFLOW = "v2-publish.yml"
+OPTIONAL_PUBLISH_WORKFLOW = "v2-publish-optional.yml"
 PUBLISH_JOB = "publish"
 PUBLISH_ENVIRONMENT = "    environment: publish-2.0"
 PUBLISH_TOKEN = "      id-token: write"
 PUBLISH_ACTIONS = ("actions/checkout@", "actions/download-artifact@")
 PUBLISH_CONDITION = "    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'"
-PUBLISH_CALL = "    uses: ./.github/workflows/v2-publish.yml"
-CALL_CONDITION = PUBLISH_CONDITION + " && inputs.publish && !inputs.nightly"
+CALL_CONDITION = (PUBLISH_CONDITION + " && inputs.publish && !inputs.nightly && !cancelled()"
+                  + " && needs.check.result == 'success' && needs.image.result == 'success' && needs.cloud.result == 'success'")
 OWN = re.compile(r"^(\./|FreeSense-org/freesense-os-base/\.github/workflows/[\w.-]+@2\.0$)")
 UNTRUSTED = re.compile(r"\$\{\{[^}]*\b(inputs\.|github\.event\.|github\.head_ref|github\.ref_name)")
 
@@ -149,21 +150,24 @@ def publish_exception(lines: list[str]) -> tuple[set[int], list[str]]:
     return {environment[0], token[0]}, []
 
 
-def call_exception(lines: list[str]) -> tuple[set[int], list[str]]:
+def call_exception(lines: list[str], optional: bool = False) -> tuple[set[int], list[str]]:
     """The OIDC token line of the job of v2-build.yml that calls the publisher, and what is wrong with that job."""
-    job = job_range(lines, PUBLISH_JOB)
+    job = job_range(lines, "publish-optional" if optional else PUBLISH_JOB)
+    call = f"    uses: ./.github/workflows/{OPTIONAL_PUBLISH_WORKFLOW if optional else PUBLISH_WORKFLOW}"
+    condition = PUBLISH_CONDITION + " && inputs.publish_optional && !inputs.nightly" if optional else CALL_CONDITION
+    required = {"check", "sign"} if optional else {"check", "image", "cloud"}
     body = [lines[number].rstrip() for number in job]
     token = [number for number in job if lines[number].rstrip() == PUBLISH_TOKEN]
-    if not token and PUBLISH_CALL not in body:
+    if not token and call not in body:
         return set(), []
     problems = []
-    if PUBLISH_CALL not in body or len(token) != 1:
-        problems.append("only the call of v2-publish.yml gets the OIDC token, once")
-    if CALL_CONDITION not in body or any(line.startswith("    if:") and line != CALL_CONDITION for line in body):
-        problems.append("publication runs only for a dispatch of 2.0 with publish=true, never the nightly")
+    if call not in body or len(token) != 1:
+        problems.append("only the call of the designated publisher gets the OIDC token, once")
+    if [line for line in body if line.startswith("    if:")] != [condition]:
+        problems.append("publication runs only for an authorized 2.0 dispatch")
     needs = next((line for line in body if line.startswith("    needs:")), "")
-    if not {"check", "image", "cloud"} <= set(re.findall(r"[\w-]+", needs)):
-        problems.append("publication waits for the installer and cloud smoke tests (needs check, image and cloud)")
+    if not required <= set(re.findall(r"[\w-]+", needs)):
+        problems.append("publication waits for the required qualification jobs")
     if triggers(lines) != ["workflow_dispatch"]:
         problems.append("a publishing workflow is started by workflow_dispatch only")
     if problems:
@@ -233,6 +237,10 @@ def lint(text: str, dispatcher: bool = False, build: bool = False, publish: bool
     runner_lines, problems = runner_exception(lines) if build else (set(), [])
     allowed_lines, found = allowed_lines | runner_lines, found + problems
     publishing, problems = call_exception(lines) if build else publish_exception(lines) if publish else (set(), [])
+    if build:
+        opc, errors = call_exception(lines, optional=True)
+        publishing |= opc
+        problems += errors
     allowed_lines, found = allowed_lines | publishing, found + problems
     for number, line in enumerate(lines, 1):
         for pattern, why in FORBIDDEN if number - 1 not in allowed_lines else ():
@@ -298,7 +306,7 @@ def main() -> int:
     failures = 0
     for file in files:
         for problem in lint(file.read_text(encoding="utf-8"), file.resolve() in dispatchers, file.name == SIGNING_WORKFLOW,
-                            file.name == PUBLISH_WORKFLOW):
+                            file.name in (PUBLISH_WORKFLOW, OPTIONAL_PUBLISH_WORKFLOW)):
             print(f"{file.as_posix()}:{problem}")
             failures += 1
     print(f"{len(files)} workflows, {failures} problem(s)")

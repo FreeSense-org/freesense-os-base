@@ -19,6 +19,7 @@ BUILD = COMPONENT / "build"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(BUILD))
 import packages  # noqa: E402
+import record_optional  # noqa: E402
 import repack  # noqa: E402
 import source  # noqa: E402
 import stages  # noqa: E402
@@ -320,6 +321,32 @@ class PatchTests(unittest.TestCase):
 
 
 class StageTests(unittest.TestCase):
+    def test_optional_qualification_identifies_the_tested_bytes_and_refuses_a_mismatched_inventory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            system, optional, output = root / "system", root / "optional", root / "snapshot"
+            system.mkdir()
+            (optional / "All").mkdir(parents=True)
+            output.mkdir()
+            package = optional / "All/service-1.pkg"
+            package.write_bytes(b"service")
+            optional.with_suffix(".json").write_text(json.dumps({"packages": stages.listing(optional / "All")}))
+            (system / "packagesite.pkg").write_bytes(b"catalogue")
+            (output / "optional-repository.tar").write_bytes(b"archive")
+            key = root / "key.pub"
+            key.write_bytes(b"verification fixture")
+            arguments = (system, optional, key, LOCK, "a" * 64, output)
+            result = record_optional.receipt(*arguments)
+            self.assertEqual(source.sha256(key), result["public_key_sha256"])
+            self.assertEqual(source.sha256(system / "packagesite.pkg"), result["system_catalogue_sha256"])
+            self.assertEqual(source.sha256(output / "optional.json"), result["optional_record_sha256"])
+            self.assertEqual(source.sha256(output / "optional-repository.tar"), result["optional_repository_sha256"])
+            self.assertEqual(("a" * 64, LOCK["freebsd_source"]["osversion"], LOCK["targets"][LOCK["target"]]["abi"]),
+                             (result["optional_stage_key"], result["osversion"], result["abi"]))
+            package.write_bytes(b"different package")
+            with self.assertRaisesRegex(ValueError, "differ"):
+                record_optional.receipt(*arguments)
+
     def test_unchanged_stages_are_kept_and_from_runs_them_again(self):
         with tempfile.TemporaryDirectory() as tmp:
             context = SimpleNamespace(work=Path(tmp), state=Path(tmp) / "state")

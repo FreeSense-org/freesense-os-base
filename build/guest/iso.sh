@@ -34,7 +34,8 @@ visible=$(into rquery -r FreeSense '%n' | wc -l | tr -d ' ')
 echo "build/iso: $visible packages in the repository"
 into install -y -r FreeSense "$@"
 
-for file in boot/loader.efi boot/cdboot boot/pmbr boot/isoboot boot/kernel/kernel usr/local/bin/php usr/local/sbin/pkg-static \
+for file in sbin/fsck sbin/fsck_ufs etc/rc.d/fsck sbin/dumpon sbin/savecore etc/rc.d/dumpon etc/rc.d/savecore var/crash/minfree \
+	boot/loader.efi boot/cdboot boot/pmbr boot/isoboot boot/kernel/kernel usr/local/bin/php usr/local/sbin/pkg-static \
 	usr/local/sbin/freesense-install usr/local/FreeSense/autoload.php etc/ttys etc/master.passwd; do
 	[ -f "$root/$file" ] || { echo "ERROR: the installed packages have no /$file" >&2; exit 1; }
 done
@@ -65,6 +66,10 @@ mkdir -p "$root/var/cache/pkg" "$root/tmp" "$root/cf" "$root/media/repo" "$root/
 chmod 1777 "$root/tmp"
 rm -f "$root/etc/hostid" "$root/boot/entropy"
 cp -R "$media/." "$root/media/repo/"
+if [ -n "${FREESENSE_PKG2_SNAPSHOT:-}" ]; then
+	[ -s "$root$keypath" ] || { echo "ERROR: pkg2 snapshot requires the signing key" >&2; exit 1; }
+	printf '%s' "$FREESENSE_PKG2_SNAPSHOT" > "$root$keypath.optional"
+fi
 
 echo "build/iso: writing $(basename "$out")"
 cp "$root/boot/loader.efi" "$work/esp/EFI/BOOT/BOOTX64.EFI"

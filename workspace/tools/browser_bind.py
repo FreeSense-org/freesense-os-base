@@ -54,7 +54,7 @@ def exercise_bind(page, origin, key, container, docker, evidence=None):
         expect(page.locator('#workspace')).to_be_visible()
         menu_link(page, 'Services', 'Services: BIND DNS Server').click()
         settings = section('General Settings')
-        settings.get_by_role('checkbox', name='Enable BIND').check()
+        settings.get_by_role('switch', name='Enable BIND').check()
         settings.get_by_role('combobox', name='IP Version').select_option('ipv4')
         settings.get_by_role('button', name='Add item', exact=True).click()
         settings.get_by_role('combobox', name='Listen on 1').select_option('lan')
@@ -65,7 +65,7 @@ def exercise_bind(page, origin, key, container, docker, evidence=None):
         assert command('settings', 'saveGeneral', {**configured['general'], 'revision': before['revision']}).status == 409
 
         page.get_by_role('link', name='ACLs', exact=True).click()
-        page.get_by_role('button', name='Add ACL', exact=True).click()
+        page.locator("[data-toolbar]").get_by_role('button', name='Add ACL', exact=True).click()
         acl_form = section('Add ACL')
         acl_form.get_by_label('ACL Name', exact=True).fill('office')
         acl_form.get_by_role('textbox', name='Description', exact=True).fill('Office network')
@@ -77,7 +77,7 @@ def exercise_bind(page, origin, key, container, docker, evidence=None):
         acl = snapshot()['acls'][0]
 
         page.get_by_role('link', name='Views', exact=True).click()
-        page.get_by_role('button', name='Add view', exact=True).click()
+        page.locator("[data-toolbar]").get_by_role('button', name='Add view', exact=True).click()
         view_form = section('Add view')
         view_form.get_by_label('View Name', exact=True).fill('internal')
         view_form.get_by_label('Description', exact=True).fill('Authoritative office DNS')
@@ -88,7 +88,7 @@ def exercise_bind(page, origin, key, container, docker, evidence=None):
         view = snapshot()['views'][0]
 
         page.get_by_role('link', name='Zones', exact=True).click()
-        page.get_by_role('button', name='Add zone', exact=True).click()
+        page.locator("[data-toolbar]").get_by_role('button', name='Add zone', exact=True).click()
         zone_form = section('Add zone')
         for field, value in {'Zone Name': 'lab.example', 'Description': 'Lab zone', 'Name Server': 'ns.lab.example',
                              'Mail Admin Zone': 'hostmaster@lab.example', 'Serial': '2026112201'}.items():
