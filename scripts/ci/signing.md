@@ -16,11 +16,11 @@ Contract between `.github/workflows/v2-build.yml` and the build driver.
 - The private key exists only as the secret `FREESENSE_2_PKG_SIGNING_KEY_B64` of the environment `signing-2.0` in
   freesense-os-base, which accepts the branch `2.0` only. Only the `sign` job names it;
   `scripts/ci/workflow_lint.py` fails on any other use.
-- The current key is test-only. It can qualify the Optional artifact for inspection on GitHub.
-  Public Optional publication requires a reviewed release-policy change, a separately provisioned release key and
-  its public key distributed to the target images. Set the SHA-256 of that public key file (exact bytes) in
+- The key is the 2.0 release key (created 2026-12-03; the earlier test key is retired and the publisher rejects it).
+  One key signs both the System and the Optional repository. The SHA-256 of the public key file (exact bytes) is
   the protected `publish-2.0` environment variable `OPTIONAL_RELEASE_KEY_SHA256`. The publisher rejects the original
-  test key and a missing or mismatched pin before acquiring credentials.
+  test key and a missing or mismatched pin before acquiring credentials. Images built before the switch trust the
+  old key and need a reinstall or a trusted key update.
 - `optional_only=true` builds and qualifies the Optional artifact without assembling images. During qualification
   only the signed repositories and public key enter a fresh FreeBSD VM. The canary installs and removes
   Status Traffic Totals over loopback HTTP using the freshly installed System and an isolated pkg repository configuration.
