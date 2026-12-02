@@ -6,6 +6,7 @@ keyed by. They run as root on the pinned FreeBSD host; on Linux build/vm.py prov
 """
 # Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
 
+import hashlib
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 import json
@@ -257,7 +258,10 @@ def catalogue_files(context) -> list[tuple[str, Path]]:
     for entry in resolved["packages"]:
         name = f"{entry['name']}-{entry['version']}.pkg"
         url = f"{resolved['repository']}/{entry['repopath']}"
-        files.append((name, source.fetch_file(cache / name, [url], entry["sum"], context.mirror)))
+        # Keyed by the checksum: upstream may rebuild a package under the same version, and a cached copy of the
+        # older build must not be mistaken for the one this lock names.
+        kept = cache / hashlib.sha256(entry["sum"].encode()).hexdigest()[:16] / name
+        files.append((name, source.fetch_file(kept, [url], entry["sum"], context.mirror)))
     return files
 
 
