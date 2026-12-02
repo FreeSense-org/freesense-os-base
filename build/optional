@@ -119,7 +119,7 @@ def inside(context, workspace: Path) -> None:
     print(f"build/optional: downloading {len(chosen['register'])} packages", flush=True)
     for entry in packages.manifest(chosen["register"]):
         name = f"{entry['name']}-{entry['version']}.pkg"
-        files[entry["name"]] = source.fetch_file(context.cache / "packages" / name,
+        files[entry["name"]] = source.fetch_file(stages.cached_package(context.cache / "packages", name, entry["sum"]),
                                                  [f"{lock['packages']['repository']}/{entry['repopath']}"], entry["sum"], context.mirror)
         stages.link(files[entry["name"]], deps / name)
 
@@ -238,7 +238,7 @@ def main() -> None:
         in_vm(context, context.mirror)
     if args.sign_key:
         repository = context.out / "optional"
-        pkg = next(iter(sorted((context.cache / "packages").glob("pkg-[0-9]*.pkg"))), None)
+        pkg = next(iter(sorted((context.cache / "packages").glob("*/pkg-[0-9]*.pkg"))), None)
         if pkg is None:
             raise ValueError("no pkg package in the cache to sign with")
         command = [sys.executable, str(BUILD / "sign-repo"), "--pkg", str(pkg), str(repository), str(args.sign_key.resolve()),

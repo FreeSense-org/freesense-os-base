@@ -250,6 +250,12 @@ def base(context) -> None:
     print(f"    {len(official)} official packages ({len(replace)} repacked), kernel {kernel[0].name}", flush=True)
 
 
+def cached_package(cache: Path, name: str, digest: str) -> Path:
+    """Keyed by the checksum: upstream may rebuild a package under the same version, and a cached copy of the older
+    build must not be mistaken for the one this lock names."""
+    return cache / hashlib.sha256(digest.encode()).hexdigest()[:16] / name
+
+
 def catalogue_files(context) -> list[tuple[str, Path]]:
     """Download exactly what check resolved. The catalogue's sum names its own type."""
     resolved = record(context, "check")
@@ -258,10 +264,7 @@ def catalogue_files(context) -> list[tuple[str, Path]]:
     for entry in resolved["packages"]:
         name = f"{entry['name']}-{entry['version']}.pkg"
         url = f"{resolved['repository']}/{entry['repopath']}"
-        # Keyed by the checksum: upstream may rebuild a package under the same version, and a cached copy of the
-        # older build must not be mistaken for the one this lock names.
-        kept = cache / hashlib.sha256(entry["sum"].encode()).hexdigest()[:16] / name
-        files.append((name, source.fetch_file(kept, [url], entry["sum"], context.mirror)))
+        files.append((name, source.fetch_file(cached_package(cache, name, entry["sum"]), [url], entry["sum"], context.mirror)))
     return files
 
 
