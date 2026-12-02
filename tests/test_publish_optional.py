@@ -25,7 +25,7 @@ class OptionalTests(unittest.TestCase):
         self.record = self.root / "optional.json"
         self.staging = self.root / "objects"
         self.staging.mkdir()
-        self.contents = {"All/example-1.0_2,1.pkg": b"synthetic package", "meta.conf": b"metadata", "packagesite.pkg": b"signed catalogue"}
+        self.contents = {"All/example-1.0_2,1.pkg": b"synthetic package", "meta": b"metadata", "meta.conf": b"metadata", "packagesite.pkg": b"signed catalogue"}
         self.packages = [{"file": "example-1.0_2,1.pkg", "sha256": hashlib.sha256(b"synthetic package").hexdigest(),
                           "size": len(b"synthetic package")}]
 

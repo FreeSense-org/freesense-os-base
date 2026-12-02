@@ -25,7 +25,7 @@ TEST_KEY_SHA256 = "dc60fc4b846d2b20ec13e1ca7af065c3714f5bf39e781fecdd5ee1fa8c8d2
 PUBLIC = "https://pkg2.freesense.org"
 ROOT = "v2/optional"
 CATALOGUES = {f"{name}.{ext}" for name in ("data", "packagesite", "filesite", "meta")
-              for ext in ("pkg", "txz", "tzst")} | {"meta.conf"}
+              for ext in ("pkg", "txz", "tzst")} | {"meta", "meta.conf"}
 PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+,~-]*\.pkg")
 
 
