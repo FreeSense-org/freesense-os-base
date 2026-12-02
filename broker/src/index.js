@@ -57,6 +57,8 @@ const V2_BUILD_WORKFLOW =
   `${GITHUB_REPOSITORY}/.github/workflows/v2-build.yml@${V2_REF}`;
 const V2_PUBLISH_WORKFLOW =
   `${GITHUB_REPOSITORY}/.github/workflows/v2-publish.yml@${V2_REF}`;
+const V2_PUBLISH_OPTIONAL_WORKFLOW =
+  `${GITHUB_REPOSITORY}/.github/workflows/v2-publish-optional.yml@${V2_REF}`;
 
 const REQUEST_SCHEMA = "fsbuild.credential-request/v1";
 const RESPONSE_SCHEMA = "fsbuild.temporary-r2-credentials/v1";
@@ -286,6 +288,21 @@ const ROLE_DEFINITIONS = Object.freeze({
     },
     objectPaths() {
       return [`${V2_PREFIX}/channels/devel.json`];
+    },
+  },
+  // The Optional repository publisher writes immutable, fingerprinted
+  // repositories under v2/optional/ and nothing else. Only its own reusable
+  // workflow qualifies, not the system publish file.
+  "v2-optional-writer": {
+    ref: V2_REF,
+    prefix: V2_PREFIX,
+    environments: ["publish-2.0"],
+    workflow: "publish-2.0-optional",
+    bucket: "packages2",
+    actions: ["GetObject", "HeadObject", "PutObject"],
+    ttlSeconds: 30 * 60,
+    paths() {
+      return [`${V2_PREFIX}/optional/`];
     },
   },
   "v2-download-writer": {
@@ -734,10 +751,10 @@ function artifactWorkflow(claims) {
 // Only the reusable publish file, called by a manually dispatched 2.0 build of
 // the same commit. A job written in the build workflow itself has that
 // workflow as its job_workflow_ref and gets nothing.
-function v2PublishWorkflow(claims) {
+function v2PublishWorkflow(claims, reusableWorkflow = V2_PUBLISH_WORKFLOW) {
   return (
     claims.workflow_ref === V2_BUILD_WORKFLOW &&
-    claims.job_workflow_ref === V2_PUBLISH_WORKFLOW &&
+    claims.job_workflow_ref === reusableWorkflow &&
     claims.event_name === "workflow_dispatch" &&
     SHA_PATTERN.test(claims.job_workflow_sha ?? "") &&
     claims.job_workflow_sha === claims.workflow_sha
@@ -780,6 +797,8 @@ function authorizedWorkflow(claims, kind) {
       return directWorkflow(claims, MIRROR_WORKFLOW, ["workflow_dispatch"]);
     case "publish-2.0":
       return v2PublishWorkflow(claims);
+    case "publish-2.0-optional":
+      return v2PublishWorkflow(claims, V2_PUBLISH_OPTIONAL_WORKFLOW);
     default:
       return false;
   }
@@ -1133,6 +1152,7 @@ export const protocol = Object.freeze({
     retention: RETENTION_WORKFLOW,
     v2Build: V2_BUILD_WORKFLOW,
     v2Publish: V2_PUBLISH_WORKFLOW,
+    v2PublishOptional: V2_PUBLISH_OPTIONAL_WORKFLOW,
   }),
 });
 

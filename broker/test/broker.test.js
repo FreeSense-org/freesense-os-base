@@ -940,7 +940,7 @@ describe("identity boundaries", () => {
 describe("2.0 publisher identity", () => {
   const PKG2_BUCKET = "freesense-pkg2";
   const v2Env = Object.freeze({ ...env, R2_PKG2_BUCKET: PKG2_BUCKET });
-  const v2Roles = ["v2-package-writer", "v2-download-writer"];
+  const v2Roles = ["v2-package-writer", "v2-optional-writer", "v2-download-writer"];
   const v1Roles = Object.keys(protocol.roles).filter((role) => !v2Roles.includes(role));
   const V2_REF = "refs/heads/2.0";
 
@@ -951,6 +951,13 @@ describe("2.0 publisher identity", () => {
     workflow_ref: protocol.workflows.v2Build,
     job_workflow_ref: protocol.workflows.v2Publish,
     job_workflow_sha: "b".repeat(40),
+    ...overrides,
+  });
+  // The Optional role only accepts its own reusable workflow; the others only the system one.
+  const v2For = (role, overrides = {}) => v2Claims({
+    job_workflow_ref: role === "v2-optional-writer"
+      ? protocol.workflows.v2PublishOptional
+      : protocol.workflows.v2Publish,
     ...overrides,
   });
   const onMain = (workflow) => workflow.replace("@refs/heads/2.0", "@refs/heads/main");
@@ -966,14 +973,17 @@ describe("2.0 publisher identity", () => {
     const base = `${protocol.githubRepository}/.github/workflows`;
     assert.equal(protocol.workflows.v2Build, `${base}/v2-build.yml@refs/heads/2.0`);
     assert.equal(protocol.workflows.v2Publish, `${base}/v2-publish.yml@refs/heads/2.0`);
+    assert.equal(protocol.workflows.v2PublishOptional,
+      `${base}/v2-publish-optional.yml@refs/heads/2.0`);
   });
 
   for (const [role, bucket, prefixes, objects] of [
     ["v2-package-writer", PKG2_BUCKET, ["v2/repositories/"], ["v2/channels/devel.json"]],
+    ["v2-optional-writer", PKG2_BUCKET, ["v2/optional/"], []],
     ["v2-download-writer", DOWNLOAD_BUCKET, ["v2/releases/devel/"], []],
   ]) {
     it(`issues only the ${role} scope`, async () => {
-      const response = await request(role, v2Claims(), undefined, v2Env);
+      const response = await request(role, v2For(role), undefined, v2Env);
       assert.equal(response.status, 200);
       const body = await response.json();
       assert.deepEqual(Object.keys(body).sort(), contract.response_fields);
@@ -986,6 +996,48 @@ describe("2.0 publisher identity", () => {
       assert.equal(session.exp - session.iat, 1800);
     });
   }
+
+  it("binds each 2.0 role to its own reusable workflow", async () => {
+    const response = await request("v2-optional-writer", v2For("v2-optional-writer"),
+      undefined, v2Env);
+    assert.equal(response.status, 200);
+    await denied("v2-optional-writer", v2Claims(), "the system publish workflow");
+    for (const role of ["v2-package-writer", "v2-download-writer"]) {
+      await denied(role, v2Claims({
+        job_workflow_ref: protocol.workflows.v2PublishOptional,
+      }), "the Optional publish workflow");
+    }
+    await denied("v2-optional-writer", v2For("v2-optional-writer", {
+      job_workflow_ref: onMain(protocol.workflows.v2PublishOptional),
+    }), "Optional publish file from main");
+    await denied("v2-optional-writer", v2For("v2-optional-writer", {
+      workflow_ref: protocol.workflows.v2PublishOptional,
+    }), "Optional publish file dispatched directly");
+    await denied("v2-optional-writer", v2For("v2-optional-writer", {
+      job_workflow_sha: "c".repeat(40),
+    }), "other revision of the Optional publish file");
+    await denied("v2-optional-writer", v2For("v2-optional-writer", {
+      environment: "build",
+    }), "wrong environment");
+  });
+
+  it("limits the Optional role to Get/Head/Put under v2/optional/ in pkg2", async () => {
+    const definition = protocol.roles["v2-optional-writer"];
+    assert.equal(definition.bucket, "packages2");
+    assert.deepEqual(definition.actions, ["GetObject", "HeadObject", "PutObject"]);
+    for (const forbidden of ["ListObjectsV2", "DeleteObjects", "DeleteObject", "CopyObject",
+      "CreateMultipartUpload", "UploadPart", "CompleteMultipartUpload"]) {
+      assert.ok(!definition.actions.includes(forbidden), forbidden);
+    }
+    const claims = v2For("v2-optional-writer");
+    assert.deepEqual(definition.paths(claims), ["v2/optional/"]);
+    assert.equal(definition.objectPaths, undefined);
+    assert.equal(definition.ttlSeconds, 1800);
+    const body = await (await request("v2-optional-writer", claims, undefined, v2Env)).json();
+    const session = decodeSession(body.session_token);
+    assert.equal(session.bucket, PKG2_BUCKET);
+    assert.deepEqual(session.paths.prefixPaths, ["v2/optional/"]);
+  });
 
   it("refuses every other identity", async () => {
     const cases = [
@@ -1036,7 +1088,7 @@ describe("2.0 publisher identity", () => {
     ];
     for (const role of v2Roles) {
       for (const [label, overrides] of cases) {
-        await denied(role, v2Claims(overrides), label);
+        await denied(role, v2For(role, overrides), label);
       }
     }
   });
@@ -1046,7 +1098,9 @@ describe("2.0 publisher identity", () => {
       await denied(role, v2Claims({
         ref: "refs/heads/main",
         workflow_ref: onMain(protocol.workflows.v2Build),
-        job_workflow_ref: onMain(protocol.workflows.v2Publish),
+        job_workflow_ref: onMain(role === "v2-optional-writer"
+          ? protocol.workflows.v2PublishOptional
+          : protocol.workflows.v2Publish),
       }), "2.0 files run on main");
       for (const v1Role of v1Roles) {
         await denied(role, claimsFor(v1Role), `identity of ${v1Role}`);
@@ -1070,6 +1124,7 @@ describe("2.0 publisher identity", () => {
         job_workflow_ref: on20(original.job_workflow_ref),
       }, "workflows from 2.0");
       await denied(role, v2Claims(), "the 2.0 publisher");
+      await denied(role, v2For("v2-optional-writer"), "the 2.0 Optional publisher");
       await denied(role, v2Claims({ environment: original.environment }),
         "the 2.0 publisher in the role's environment");
     }
@@ -1113,6 +1168,10 @@ describe("2.0 publisher identity", () => {
       const packages = await request("v2-package-writer", v2Claims(), undefined, environment);
       assert.equal(packages.status, 503, String(value));
       assert.deepEqual(await packages.json(), { error: "broker_unavailable" });
+      const optional = await request("v2-optional-writer", v2For("v2-optional-writer"),
+        undefined, environment);
+      assert.equal(optional.status, 503, String(value));
+      assert.deepEqual(await optional.json(), { error: "broker_unavailable" });
       const downloads = await request("v2-download-writer", v2Claims(), undefined, environment);
       assert.equal(downloads.status, 200, String(value));
       const health = await harness().fetch(
