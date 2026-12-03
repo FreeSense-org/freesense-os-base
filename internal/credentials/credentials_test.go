@@ -61,7 +61,7 @@ func TestGoClientMatchesSharedBrokerProtocolContract(t *testing.T) {
 		t.Fatalf("shared broker roles must be nonempty and sorted: %v", contract.Roles)
 	}
 	// Only the 2.0 publisher roles leave the default prefix.
-	want := map[string]string{"v2-download-writer": "v2", "v2-optional-writer": "v2", "v2-package-writer": "v2"}
+	want := map[string]string{"v2-download-writer": "v2", "v2-optional-writer": "v2", "v2-package-writer": "v2", "v2-system-writer": "v2"}
 	if !reflect.DeepEqual(contract.RolePrefixes, want) {
 		t.Fatalf("shared broker role prefixes = %v, want %v", contract.RolePrefixes, want)
 	}
