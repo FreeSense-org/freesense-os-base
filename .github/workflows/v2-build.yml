@@ -522,7 +522,7 @@ jobs:
           fi
       - name: Qualify the signed Optional packages on a clean System
         if: inputs.optional_only || inputs.publish_optional || inputs.cloud_images
-        run: python3 -B build/qualify-optional repository/repo-system optional-input/optional keys/freesense-2.0-pkg.pub
+        run: python3 -B build/qualify-optional repository/repo-base repository/repo-system optional-input/optional keys/freesense-2.0-pkg.pub
       - name: Record the qualified Optional repository and build manifest
         if: inputs.optional_only || inputs.publish_optional || inputs.cloud_images
         id: optional
