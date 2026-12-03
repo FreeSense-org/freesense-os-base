@@ -532,6 +532,12 @@ def optional_snapshot(context, is_signed: bool) -> str | None:
     return digest
 
 
+def system_packages(context) -> list[str]:
+    """The FreeSense-system package files; the FreeSense-system-set meta package is not one of them."""
+    pattern = re.compile(r"FreeSense-system-(?:php\d+-)?[0-9][0-9a-z._]*\.pkg")
+    return [e["file"] for e in record(context, "freesense")["packages"] if pattern.fullmatch(e["file"])]
+
+
 def iso_name(system_package: str, target: str, build_id: str | None) -> str:
     found = re.fullmatch(r"FreeSense-system-(?:php\d+-)?([0-9][0-9a-z._]*)\.pkg", system_package)
     if not found:
@@ -543,7 +549,7 @@ def iso(context) -> None:
     require_builder(context)
     repository = context.out / "repo"
     verified(repository / "All", record(context, "repo")["packages"])
-    system = [e["file"] for e in record(context, "freesense")["packages"] if e["file"].startswith("FreeSense-system-")]
+    system = system_packages(context)
     if len(system) != 1:
         raise ValueError("expected exactly one FreeSense-system package")
     is_signed = signed(repository)
@@ -646,7 +652,7 @@ def cloud(context) -> None:
     require_builder(context)
     if not shutil.which("qemu-img"):
         raise ValueError("qemu-img is missing on the build host (package qemu-tools; lock.json build_host.cloud_packages)")
-    system = [e["file"] for e in record(context, "freesense")["packages"] if e["file"].startswith("FreeSense-system-")]
+    system = system_packages(context)
     if len(system) != 1:
         raise ValueError("expected exactly one FreeSense-system package")
     is_signed = signed(context.out / "repo")
