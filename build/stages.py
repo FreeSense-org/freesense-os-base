@@ -1,5 +1,5 @@
-"""The FreeBSD stages: base (world, kernel, pkgbase), deps, freesense, repo, iso and cloud, with the Optional Package
-repository the cloud images need and the two smoke tests.
+"""The FreeBSD stages: base (world, kernel, pkgbase), deps, freesense, repo (the Base and System layers and the installer
+medium), iso and cloud, with the Optional Package repository the cloud images need and the two smoke tests.
 
 Each writes its results under out/<stage>/ and out/<stage>.json, the record with checksums that later stages read and are
 keyed by. They run as root on the pinned FreeBSD host; on Linux build/vm.py provides that host.
@@ -21,6 +21,7 @@ import tarfile
 import threading
 import time
 
+import layers
 import packages
 import repack
 import source
@@ -338,7 +339,7 @@ def freesense(context) -> None:
     target = fresh(context.out / "freesense")
     version = package_version(os.environ.get("FREESENSE_BUILD_ID"))
     command = ["sh", context.workspace / packages.PORTS / "build-packages.sh", "-p", ports, "-d", dependencies, "-o", target,
-               "-w", context.work / "ports-work", "-s", context.workspace]
+               "-a", str(context.lock["base_abi"]), "-w", context.work / "ports-work", "-s", context.workspace]
     if version:
         command += ["-v", version]
     run_logged(command, context.logs / "freesense.log", "FreeSense packages", r"^(build-packages:|PACKAGES-READY|\*\*\*)")
@@ -363,24 +364,152 @@ def installer_list(context) -> list[str]:
     return packages.installer_packages((context.workspace / packages.INSTALLER).read_text(encoding="utf-8"))
 
 
-def abi(context) -> str:
+def abi_name(context) -> str:
     return context.lock["targets"][context.lock["target"]]["abi"]
 
 
+
+def package_facts(pkg: Path, path: Path) -> dict:
+    """Name, version and origin of a package file."""
+    name, version, origin = query(path, "%n %v %o", str(pkg)).split()
+    return {"name": name, "version": version, "origin": origin, "file": path.name, "path": path, "sha256": source.sha256(path)}
+
+
+def base_abi_dependencies(pkg: Path, path: Path, marker: str) -> str | None:
+    """The version of the Base ABI package that a package depends on, or None."""
+    for line in query(path, "%dn %dv", str(pkg)).splitlines():
+        name, _, version = line.partition(" ")
+        if name == marker:
+            return version
+    return None
+
+
+def inventory(members: list[dict]) -> list[dict]:
+    return [{"name": m["name"], "version": m["version"], "stage": m["stage"], "file": m["file"]}
+            for m in sorted(members, key=lambda m: m["name"])]
+
+
+def make_base_set(pkg: Path, members: list[dict], version: str, abi_string: str, directory: Path, scratch: Path) -> dict:
+    """FreeSense-base-set, generated from the Base members: exact dependencies, one marker file, a fixed timestamp."""
+    root = fresh(scratch / "base-set-root")
+    marker = root / "usr/local/share/FreeSense/base-set"
+    marker.parent.mkdir(parents=True)
+    marker.write_text(layers.base_set_listing(version, members), encoding="utf-8", newline="\n")
+    manifest = scratch / "base-set.manifest"
+    manifest.write_text(json.dumps(layers.base_set_manifest(version, abi_string, members), indent=1), encoding="utf-8", newline="\n")
+    plist = scratch / "base-set.plist"
+    plist.write_text("share/FreeSense/base-set\n", encoding="utf-8", newline="\n")
+    output = fresh(scratch / "base-set-out")
+    subprocess.run([str(pkg), "create", "-M", str(manifest), "-p", str(plist), "-r", str(root), "-o", str(output)], check=True)
+    made = sorted(output.glob("*.pkg"))
+    if len(made) != 1:
+        raise ValueError("pkg create made no FreeSense-base-set package")
+    target = directory / made[0].name
+    shutil.copyfile(made[0], target)
+    return {"name": "FreeSense-base-set", "version": version, "stage": "repo", "file": target.name, "origin": "sysutils/FreeSense-base-set",
+            "path": target, "sha256": source.sha256(target)}
+
+
+def reusable(context, layer: str, key: str) -> dict | None:
+    """The record of a layer made from exactly these inputs, if its files are still there."""
+    path = context.out / f"repo-{layer}.json"
+    if not path.is_file():
+        return None
+    found = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        verified(context.out / f"repo-{layer}" / "All", found["packages"])
+    except ValueError:
+        return None
+    return found if found.get("key") == key and (context.out / f"repo-{layer}/packagesite.pkg").is_file() else None
+
+
+def layer_record(layer: str, key: str, members: list[dict], directory: Path, context, extra: dict) -> dict:
+    return {"schema": layers.RECORD_SCHEMA, "layer": layer, "repository": f"FreeSense-{layer}", "key": key,
+            "base_abi": context.lock["base_abi"], "packages": listing(directory / "All"), "inventory": inventory(members),
+            "sources": {"freebsd_commit": context.lock["freebsd_source"]["commit"], "freebsd_version": context.lock["freebsd_base"]["version"],
+                        "ports_commit": context.lock["ports_source"]["commit"]}, **extra}
+
+
 def repo(context) -> None:
+    """The Base and System layers (each its own repository and record, reused when only the other changed), then the
+    installer medium: the closure of the installer's list over both, as before."""
     require_builder(context)
+    rules = layers.load()
+    abi = context.lock["base_abi"]
     scratch = fresh(context.work / "repo-work")
-    everything = fresh(scratch / "all" / "All")
+    tool = pkg_static(context, scratch / "tool")
+    members = []
     for stage in ("base", "deps", "freesense"):
         for path in verified(context.out / stage, record(context, stage)["packages"]):
-            if (everything / path.name).exists():
-                raise ValueError(f"two stages made {path.name}")
+            members.append({**package_facts(tool, path), "stage": stage})
+    assigned = layers.assign(members, rules)
+    marker, base_set = rules["base_abi_package"], rules["base_set_package"]
+    ports = {name: source.sha256(path) for name, path in
+             ((f"{path.parent.name}/{path.name}", path) for path in sorted((context.workspace / packages.PORTS / "sysutils/FreeSense-base-abi").glob("*")))}
+    base_key = layers.layer_key("base", assigned["base"], abi, rules, volatile=(marker,), extra={"abi_port": ports})
+    system_key = layers.layer_key("system", assigned["system"], abi, rules)
+
+    base_record = reusable(context, "base", base_key)
+    if base_record:
+        print(f"  Base layer: unchanged, kept ({base_key[:12]})", flush=True)
+    else:
+        print(f"  Base layer: {len(assigned['base'])} packages ({base_key[:12]})", flush=True)
+        abi_package = next((m for m in assigned["base"] if m["name"] == marker), None)
+        if abi_package is None or abi_package["version"] != str(abi):
+            raise ValueError(f"the Base layer needs {marker} version {abi} (lock.json base_abi); the freesense stage made "
+                             f"{abi_package['version'] if abi_package else 'none'}: run it again")
+        version = layers.base_set_version(abi, time.strftime("%Y%m%d%H%M", time.gmtime()))
+        directory = fresh(context.out / "repo-base")
+        (directory / "All").mkdir()
+        for member in assigned["base"]:
+            link(member["path"], directory / "All" / member["file"])
+        pinned = make_base_set(tool, assigned["base"], version, context.lock["targets"][context.lock["target"]]["abi"],
+                               directory / "All", scratch)
+        subprocess.run([str(tool), "repo", "-q", str(directory)], check=True)
+        base_record = layer_record("base", base_key, [*assigned["base"], pinned], directory, context,
+                                   {"abi_package": {"name": marker, "version": abi_package["version"]},
+                                    "set_package": {"name": base_set, "version": version},
+                                    "os_sha256": layers.os_sha256(inventory(assigned["base"]))})
+        write_record(context, "repo-base", base_record)
+
+    system_record = reusable(context, "system", system_key)
+    if system_record:
+        print(f"  System layer: unchanged, kept ({system_key[:12]})", flush=True)
+    else:
+        print(f"  System layer: {len(assigned['system'])} packages ({system_key[:12]})", flush=True)
+        directory = fresh(context.out / "repo-system")
+        (directory / "All").mkdir()
+        for member in assigned["system"]:
+            link(member["path"], directory / "All" / member["file"])
+        subprocess.run([str(tool), "repo", "-q", str(directory)], check=True)
+        requires = {m["name"]: base_abi_dependencies(tool, m["path"], marker) for m in assigned["system"]
+                    if m["name"] in rules["base_abi_required"] or base_abi_dependencies(tool, m["path"], marker)}
+        system_record = layer_record("system", system_key, assigned["system"], directory, context,
+                                     {"abi_requires": dict(sorted(requires.items())),
+                                      "platform_abi": f"{os.environ.get('FREESENSE_PACKAGE_TRAIN', '2.0')}"})
+        write_record(context, "repo-system", system_record)
+    # The gate, also for kept layers: a System package built for another Base ABI than the Base layer provides.
+    if problems := layers.abi_problems(abi, rules, base_record, system_record):
+        raise ValueError("Base ABI mismatch:\n" + "\n".join(problems))
+
+    names = [e["name"] for e in base_record["inventory"]] + [e["name"] for e in system_record["inventory"]]
+    if duplicated := sorted({name for name in names if names.count(name) > 1}):
+        raise ValueError(f"package names in both layers: {', '.join(duplicated)}")
+    run_logged(["sh", GUEST / "layers.sh", tool, context.out / "repo-base", context.out / "repo-system", scratch / "layers", abi_name(context),
+                base_record["set_package"]["name"], "FreeSense-system-set", *installer_list(context)],
+               context.logs / "layers.log", "layer closure check", r"^(build/layers:|LAYERS-READY)")
+
+    everything = fresh(scratch / "all" / "All")
+    for layer in ("base", "system"):
+        for path in verified(context.out / f"repo-{layer}" / "All", record(context, f"repo-{layer}")["packages"]):
             link(path, everything / path.name)
     media = fresh(context.out / "repo")
-    tool = pkg_static(context, scratch / "tool")
-    run_logged(["sh", GUEST / "repo.sh", tool, everything.parent, media, scratch / "resolve", abi(context), *installer_list(context)],
-               context.logs / "repo.log", "repository and closure check", r"^(build/repo:|REPOSITORY-READY)")
-    write_record(context, "repo", {"packages": listing(media / "All"), "available": len(list(everything.glob("*.pkg")))})
+    run_logged(["sh", GUEST / "repo.sh", tool, everything.parent, media, scratch / "resolve", abi_name(context), *installer_list(context)],
+               context.logs / "repo.log", "installer medium and closure check", r"^(build/repo:|REPOSITORY-READY)")
+    write_record(context, "repo", {"packages": listing(media / "All"), "available": len(list(everything.glob("*.pkg"))),
+                                   "layers": {layer: {"key": record(context, f"repo-{layer}")["key"],
+                                                      "record_sha256": source.sha256(context.out / f"repo-{layer}.json")}
+                                              for layer in ("base", "system")}})
     remove_tree(scratch)
 
 
@@ -428,7 +557,7 @@ def iso(context) -> None:
     target = fresh(context.out / "iso")
     scratch = fresh(context.work / "iso-work")
     tool = pkg_static(context, scratch / "tool")
-    run_logged(["sh", GUEST / "iso.sh", repository, target / name, scratch, tool, abi(context), LABEL,
+    run_logged(["sh", GUEST / "iso.sh", repository, target / name, scratch, tool, abi_name(context), LABEL,
                 context.public_key if is_signed else "-", *installer_list(context)],
                context.logs / "iso.log", "installer ISO", r"^(build/iso:|ISO-READY|ERROR)")
     remove_tree(scratch)
@@ -445,6 +574,7 @@ def iso(context) -> None:
                                                                 ("version", "official", "replaced", "kernel")},
                 "third_party": record(context, "check")["packages"], "built_from_ports": record(context, "deps")["built_from_ports"],
                 "freesense": record(context, "freesense")["packages"], "media_packages": record(context, "repo")["packages"],
+                "layers": record(context, "repo")["layers"],
                 "builder_packages": context.builder_packages()}
     (target / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8", newline="\n")
     write_record(context, "iso", {"iso": name, "sha256": digest, "size": manifest["size"], "repository_signed": is_signed})
@@ -485,20 +615,22 @@ def optional(context) -> None:
 
 
 def cloud_repository(context, target: Path) -> None:
-    """Everything an image installs from: the packages of base, deps, freesense and the Optional repository, each as its
-    stage recorded it. The installer medium's repository has neither cloud-init nor the guest agents."""
-    stages_made = [(context.out / name, record(context, name)["packages"]) for name in ("base", "deps", "freesense")]
+    """Everything an image installs from, as the layered repositories a device is configured with: base/, system/ and
+    optional/ below `target`, each from its stage record (the layers from the repo stage, Optional from its own). The
+    installer medium's repository has neither cloud-init nor the guest agents."""
     optional_record = record(context, "optional")
-    stages_made.append((context.out / "optional/All", optional_record["packages"]))
-    for directory, files in stages_made:
+    sources = [("base", context.out / "repo-base/All", record(context, "repo-base")["packages"]),
+               ("system", context.out / "repo-system/All", record(context, "repo-system")["packages"]),
+               ("optional", context.out / "optional/All", optional_record["packages"])]
+    names = []
+    for layer, directory, files in sources:
+        (target / layer).mkdir(parents=True)
+        (target / layer / "All").mkdir()
         for path in verified(directory, files):
-            existing = target / path.name
-            if existing.exists():
-                if source.sha256(existing) != source.sha256(path):
-                    raise ValueError(f"two stages made different packages named {path.name}")
-                continue
-            link(path, existing)
-    names = [path.name for path in target.glob("*.pkg")]
+            if any(path.name == existing for existing in names):
+                raise ValueError(f"{path.name} is in two layers; a package name lives in exactly one repository")
+            names.append(path.name)
+            link(path, target / layer / "All" / path.name)
     for name in CLOUD_PACKAGES:
         if not any(re.fullmatch(rf"{re.escape(name)}-[0-9][0-9a-z._,]*\.pkg", file) for file in names):
             raise ValueError(f"the cloud images need {name}, which no stage made (is it in freesense-packages/publish.list?)")
@@ -525,10 +657,10 @@ def cloud(context) -> None:
     prefix = iso_name(system[0], context.lock["target"], build_id)[:-len(".iso")]
     scratch = fresh(context.work / "cloud-work")
     repository = fresh(scratch / "repo")
-    cloud_repository(context, fresh(repository / "All"))
+    cloud_repository(context, repository)
     target = fresh(context.out / "cloud")
     tool = pkg_static(context, scratch / "tool")
-    run_logged(["sh", GUEST / "cloud.sh", repository, target, scratch, tool, abi(context), prefix,
+    run_logged(["sh", GUEST / "cloud.sh", repository, target, scratch, tool, abi_name(context), prefix,
                 context.public_key if is_signed else "-", *(CLOUD_SIZE_GIB[name] for name in CLOUD_FILESYSTEMS),
                 *installer_list(context), *CLOUD_PACKAGES],
                context.logs / "cloud.log", "cloud images", r"^(build/cloud:|CLOUD-READY|ERROR)")
@@ -549,7 +681,7 @@ def cloud(context) -> None:
                            "ports_commit": context.lock["ports_source"]["commit"],
                            "pkgbase_sha256": context.lock["freebsd_base"]["sha256"],
                            "builder_image_sha256": context.lock["builder_image"]["sha256"]},
-                "freesense": record(context, "freesense")["packages"],
+                "freesense": record(context, "freesense")["packages"], "layers": record(context, "repo")["layers"],
                 "optional": record(context, "optional")["built"], "builder_packages": context.builder_packages()}
     (target / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8", newline="\n")
     write_record(context, "cloud", {"files": files, "virtual_size_gib": CLOUD_SIZE_GIB, "repository_signed": is_signed})

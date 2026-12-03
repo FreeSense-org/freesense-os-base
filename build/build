@@ -11,7 +11,9 @@ Runs the stages in order up to STAGE (default: smoke, the last one):
   deps       the third-party packages check resolved, checksums verified, and our own builds of the ports that need
              our options (out/deps).
   freesense  the FreeSense packages, through freesense-system-ports/build-packages.sh (out/freesense).
-  repo       the package repository of the installer medium, unsigned, with its closure check (out/repo).
+  repo       the Base and System layers, each a repository with its own record (out/repo-base, out/repo-system and
+             out/repo-base.json, out/repo-system.json; a layer is kept when only the other one changed), the ABI gate
+             and the closure check of both together, then the installer medium made from them (out/repo). All unsigned.
   iso        the hybrid installer ISO (UEFI and BIOS, CD and USB), SHA256SUMS and manifest.json (out/iso).
   smoke      boot the ISO four ways and install it (UFS and ZFS) under QEMU (build/smoke.py). The default end.
   optional   the Optional Package repository (build/optional), which the cloud images take the guest agents from.
@@ -27,7 +29,7 @@ run again; --from STAGE runs STAGE and everything after it again. The results ar
 While the VM works, the whole output of the stages is written to <work>/vm/live.log (not printed); the logs of each
 stage are in out/logs.
 
---sign-key FILE signs the repository after the repo stage (build/sign-repo); without it the repository stays as it is.
+--sign-key FILE signs the three repositories of the repo stage (build/sign-repo); without it they stay as they are.
 --public-key FILE is the key a signed repository is verified with (default keys/freesense-2.0-pkg.pub).
 --mirror DIR may hold freebsd-src.git, freebsd-ports.git, intel-ipsec-mb.git, packagesite.pkg, distfiles and packages.
 For an expired FreeBSD pkgbase snapshot, place the original archive at the top level of DIR under the filename from
@@ -52,6 +54,7 @@ import urllib.request
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import layers
 import packages
 import source
 import stages
@@ -168,6 +171,7 @@ def stage_inputs(context: Context, stage: str) -> dict:
     tree = [COMPONENT / local for local in lock["tree_files"]["add"].values()]
     if stage == "check":
         files = [BUILD / "build", BUILD / "packages.py", BUILD / "source.py", BUILD / "base-provides.json", installer,
+                 BUILD / "layers.py", BUILD / "layers.json",
                  *packages.port_files(context.workspace), *source.patch_files(COMPONENT), *tree]
         values = {"lock": lock, "catalogue": source.sha256(context.catalogue())}
     elif stage == "source":
@@ -183,11 +187,12 @@ def stage_inputs(context: Context, stage: str) -> dict:
                   "custom": lock["custom_ports"]}
     elif stage == "freesense":
         files = tree_files(context.workspace)
-        values = {"deps": stages.record(context, "deps"), "ports": lock["ports_source"]}
+        # Not the deps record: a new version of a dependency is a Base layer change (layers.freesense_inputs).
+        values = layers.freesense_inputs(stages.record(context, "check"), lock)
     elif stage == "repo":
         # Not the signature: signing changes the repository's catalogue, and must not rebuild it.
-        files = [BUILD / "guest/repo.sh", installer]
-        values = {name: stages.record(context, name) for name in ("base", "deps", "freesense")}
+        files = [BUILD / "guest/repo.sh", BUILD / "guest/layers.sh", BUILD / "layers.py", BUILD / "layers.json", installer]
+        values = {name: stages.record(context, name) for name in ("base", "deps", "freesense")} | {"base_abi": lock["base_abi"]}
     elif stage == "iso":
         files = [BUILD / "guest/iso.sh", installer, installer.with_name("InstallerMedia.php")]
         # The signature is part of the catalogue. Both digests are values: their paths differ between host and build VM.
@@ -209,7 +214,7 @@ def stage_inputs(context: Context, stage: str) -> dict:
     elif stage == "cloud":
         files = [BUILD / "guest/cloud.sh", installer]
         catalogue = context.out / "repo/packagesite.pkg"
-        values = {name: stages.record(context, name) for name in ("base", "deps", "freesense", "optional")}
+        values = {name: stages.record(context, name) for name in ("repo-base", "repo-system", "optional")}
         # Whether the images carry the repository key follows the signature of the installer's repository.
         values |= {"build_id": os.environ.get("FREESENSE_BUILD_ID"),
                    "catalogue": source.sha256(catalogue) if catalogue.is_file() else None,
@@ -290,6 +295,9 @@ def check(context: Context) -> None:
         archive = context.catalogue()
         text = subprocess.run(["tar", "-xOf", str(archive), "packagesite.yaml"], check=True, capture_output=True).stdout
         ours, wanted = packages.requirements(context.workspace, lock["php"])
+        # Our own ports are built by the freesense stage; each needs a layer (layers.json).
+        if unlayered := layers.port_problems(list(ours), layers.load()):
+            raise ValueError("\n".join(unlayered))
         ours, wanted = packages.with_custom_ports(ours, wanted, lock["custom_ports"])
         ours[official["kernel_package"]] = "stage base"
         result = packages.resolve(ours, wanted, packages.read_catalogue(text.decode("utf-8")), lock, base)
@@ -345,7 +353,8 @@ ACTIONS = {
     "check": (check, ("out/packages.json",)), "source": (source_stage, ("out/source.json",)),
     "base": (stages.base, ("out/base.json", "out/base")), "deps": (stages.deps, ("out/deps.json", "out/deps")),
     "freesense": (stages.freesense, ("out/freesense.json", "out/freesense")),
-    "repo": (stages.repo, ("out/repo.json", "out/repo")), "iso": (stages.iso, ("out/iso.json", "out/iso")),
+    "repo": (stages.repo, ("out/repo.json", "out/repo", "out/repo-base.json", "out/repo-base", "out/repo-system.json",
+                           "out/repo-system")), "iso": (stages.iso, ("out/iso.json", "out/iso")),
     "smoke": (stages.smoke, ("out/smoke.json",)),
     "optional": (stages.optional, ("out/optional.json", "out/optional")),
     "cloud": (stages.cloud, ("out/cloud.json", "out/cloud")),
@@ -464,9 +473,14 @@ def on_freebsd(last: str, forced_from: str | None) -> tuple[str, str | None, tup
 
 
 def sign(context: Context, key: Path) -> None:
-    repository = context.out / "repo"
-    if subprocess.run([sys.executable, str(BUILD / "sign-repo"), str(repository), str(key), str(context.public_key)]).returncode:
-        raise ValueError("signing the repository failed")
+    """The installer medium and both layers. The System layer carries no pkg of its own: it is signed with the Base layer's."""
+    pkg = sorted((context.out / "repo-base/All").glob("pkg-[0-9]*.pkg"))
+    if len(pkg) != 1:
+        raise ValueError("the Base layer must hold exactly one pkg package")
+    for directory, extra in (("repo", []), ("repo-base", []), ("repo-system", ["--pkg", str(pkg[0])])):
+        command = [sys.executable, str(BUILD / "sign-repo"), *extra, str(context.out / directory), str(key), str(context.public_key)]
+        if subprocess.run(command).returncode:
+            raise ValueError(f"signing {directory} failed")
 
 
 def main() -> None:

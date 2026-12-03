@@ -80,7 +80,7 @@ class DriverTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             out = work / "out"
-            for name in ("packages", "base", "deps", "freesense", "optional", "cloud"):
+            for name in ("packages", "base", "deps", "freesense", "repo-base", "repo-system", "optional", "cloud"):
                 write(out / f"{name}.json", json.dumps({"packages": [name]}))
             context = SimpleNamespace(work=work, out=out, workspace=COMPONENT.parent, lock=LOCK, public_key=stages.PUBLIC_KEY)
             module = stages.optional_module()
@@ -108,15 +108,23 @@ class DriverTests(unittest.TestCase):
 
 class StageTests(unittest.TestCase):
     def results(self, work: Path, made: dict) -> SimpleNamespace:
-        """The records of base, deps, freesense and the Optional repository with the given package files."""
+        """The records of base, deps, freesense, the two layers and the Optional repository with the given package files."""
         out = work / "out"
-        for stage, names in made.items():
-            directory = out / ("optional/All" if stage == "optional" else stage)
+
+        def put(directory: Path, names: list) -> list:
             directory.mkdir(parents=True, exist_ok=True)
             for name in names:
                 write(directory / name, name)
-            value = {"packages": stages.listing(directory), "built": ["wrapper.pkg"]}
-            write(out / f"{stage}.json", json.dumps(value))
+            return stages.listing(directory)
+
+        for stage, names in made.items():
+            directory = out / ("optional/All" if stage == "optional" else stage)
+            write(out / f"{stage}.json", json.dumps({"packages": put(directory, names), "built": ["wrapper.pkg"]}))
+        # The layers hold what the stages made: Base the base and deps packages, System the FreeSense ones.
+        for layer, stages_in in (("base", ("base", "deps")), ("system", ("freesense",))):
+            names = [name for stage in stages_in for name in made.get(stage, [])]
+            write(out / f"repo-{layer}.json", json.dumps({"key": layer, "packages": put(out / f"repo-{layer}/All", names)}))
+        write(out / "repo.json", json.dumps({"packages": [], "layers": {"base": {"key": "base"}, "system": {"key": "system"}}}))
         write(out / "repo/packagesite.pkg")
         return SimpleNamespace(work=work, out=out, logs=out / "logs", lock=LOCK, workspace=COMPONENT.parent,
                                public_key=stages.PUBLIC_KEY, builder_packages=lambda: ["qemu-tools-1"])
@@ -152,27 +160,28 @@ class StageTests(unittest.TestCase):
     def test_the_image_repository_holds_what_every_stage_made(self):
         with tempfile.TemporaryDirectory() as tmp:
             context = self.results(Path(tmp), self.MADE)
-            target = Path(tmp) / "All"
-            target.mkdir()
+            target = Path(tmp) / "repo"
             stages.cloud_repository(context, target)
-            self.assertEqual({name for names in self.MADE.values() for name in names}, {p.name for p in target.iterdir()})
+            self.assertEqual({name for names in self.MADE.values() for name in names},
+                             {p.name for layer in target.iterdir() for p in (layer / "All").iterdir()})
+            self.assertEqual({"base", "system", "optional"}, {p.name for p in target.iterdir()})
+            self.assertEqual({"FreeSense-system-2.0.0.a.1.pkg", "FreeSense-cloud-init-2.0.0.pkg"},
+                             {p.name for p in (target / "system/All").iterdir()})
 
     def test_a_missing_agent_or_a_conflicting_package_stops_the_stage(self):
         for made, message in (({**self.MADE, "optional": self.MADE["optional"][:1]}, "Open-VM-Tools"),
                               ({**self.MADE, "freesense": ["FreeSense-system-2.0.0.a.1.pkg"]}, "FreeSense-cloud-init")):
             with tempfile.TemporaryDirectory() as tmp:
                 context = self.results(Path(tmp), made)
-                target = Path(tmp) / "All"
-                target.mkdir()
+                target = Path(tmp) / "repo"
                 with self.assertRaisesRegex(ValueError, message):
                     stages.cloud_repository(context, target)
         with tempfile.TemporaryDirectory() as tmp:
-            context = self.results(Path(tmp), self.MADE)
-            target = Path(tmp) / "All"
-            target.mkdir()
-            write(target / "FreeBSD-rc-1.pkg", "another")
-            with self.assertRaisesRegex(ValueError, "different packages named"):
-                stages.cloud_repository(context, target)
+            # The same package file in two layers is refused: a name lives in exactly one repository.
+            made = {**self.MADE, "freesense": [*self.MADE["freesense"], "FreeBSD-rc-1.pkg"]}
+            context = self.results(Path(tmp), made)
+            with self.assertRaisesRegex(ValueError, "in two layers"):
+                stages.cloud_repository(context, Path(tmp) / "repo")
 
     def test_the_cloud_stage_records_every_image_with_its_checksum(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -47,7 +47,9 @@ class WorkflowRules(unittest.TestCase):
     def test_the_committed_workflows_pass(self):
         for path in sorted(WORKFLOWS.glob("*.yml")):
             self.assertEqual([], workflow_lint.lint(path.read_text(encoding="utf-8"), build=path.name == "v2-build.yml",
-                                                    publish=path.name in workflow_lint.PUBLISH_WORKFLOWS), path.name)
+                                                    publish=path.name in workflow_lint.PUBLISH_WORKFLOWS,
+                                                    promote=path.name == workflow_lint.PROMOTE_WORKFLOW,
+                                                    weekly=path.name == workflow_lint.WEEKLY_WORKFLOW), path.name)
 
     def test_publication_and_credentials_are_refused(self):
         self.assertEqual([], workflow_lint.lint(CLEAN))
@@ -140,24 +142,83 @@ class WorkflowRules(unittest.TestCase):
                 self.assertIn(old, publisher)
                 self.assertTrue(workflow_lint.lint(publisher.replace(old, new, 1), publish=True), (name, new))
 
+    def test_only_the_promote_workflow_moves_the_devel_channel(self):
+        promote = (WORKFLOWS / "v2-promote.yml").read_text(encoding="utf-8")
+        self.assertEqual([], workflow_lint.lint(promote, promote=True))
+        # The same text under another name names the devel-only options.
+        self.assertTrue(any("devel channel" in problem for problem in workflow_lint.lint(promote, publish=True)))
+        for old, new in (("  workflow_dispatch:\n", "  workflow_dispatch:\n  workflow_call:\n"),
+                         ("environment: publish-2.0", "environment: production"),
+                         ("    runs-on: ubuntu-24.04\n", "    runs-on: [self-hosted, build-runner]\n"),
+                         ("    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'\n", ""),
+                         ("      id-token: write\n", "      id-token: write\n      actions: write\n"),
+                         ("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "actions/upload-artifact@3d3c42e5aac5ba805825da76410c181273ba90b1"),
+                         ("< 3 ))", "< 0 ))"),
+                         ("(( ${#SOAK_NOTE} < 20 ))", "(( ${#SOAK_NOTE} < 0 ))"),
+                         ("publish_system.py --promote", "publish_system.py --promote --build-id x"),
+                         ("PROMOTE_SIGNATURE_B64: ${{ inputs.promote_signature }}", "PROMOTE_SIGNATURE_B64: abc"),
+                         ("PROMOTE_DOCUMENT_B64: ${{ inputs.promote_document }}", "PROMOTE_DOCUMENT_B64: ${{ vars.X }}"),
+                         ("jobs:\n", "jobs:\n  other:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo\n")):
+            self.assertIn(old, promote)
+            self.assertTrue(workflow_lint.lint(promote.replace(old, new, 1), promote=True), new)
+        # No other workflow may name the promotion, the devel channel or the promote role.
+        for name in ("v2-build.yml", "v2-publish-system.yml", "v2-publish-optional.yml", "v2-publish.yml"):
+            text = (WORKFLOWS / name).read_text(encoding="utf-8")
+            for extra in ("      - run: python3 scripts/ci/publish_system.py --promote\n",
+                          "      - run: python3 scripts/ci/publish_system.py --channel devel\n",
+                          "      - run: echo v2/channels/devel.json\n",
+                          "      - run: echo v2-promote-writer\n"):
+                self.assertTrue(any("devel channel" in problem for problem in
+                                    workflow_lint.lint(text + extra, build=name == "v2-build.yml", publish=name != "v2-build.yml")), (name, extra))
+        # The build publishes to the test channel only: the publisher is called without a channel argument.
+        self.assertNotIn("channel", (WORKFLOWS / "v2-publish-system.yml").read_text(encoding="utf-8").split("python3 -B scripts")[1])
+
     def test_publication_is_asked_for_and_follows_the_smoke_tests(self):
         build = (WORKFLOWS / "v2-build.yml").read_text(encoding="utf-8")
-        call = ("    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && inputs.publish && !inputs.nightly"
-                " && !cancelled() && needs.check.result == 'success' && needs.image.result == 'success' && needs.cloud.result == 'success'\n")
+        call = workflow_lint.CALL_CONDITION + "\n"
+        every = "[check, gate-base, base, gate-packages, packages, sign, gate-image, image, gate-cloud, cloud]"
+        optional = workflow_lint.ALL_PASSED + " && inputs.publish_optional\n    needs: " + every
         self.assertEqual(1, build.count(call))
+        self.assertEqual(1, build.count(optional))
         self.assertEqual(3, build.count("id-token"))
-        for old, new in ((call, call.replace(" && !inputs.nightly", "")),
-                         (call, call.replace("&& inputs.publish", "&& inputs.upload_iso")),
-                         ("    uses: ./.github/workflows/v2-publish-optional.yml\n", "    uses: ./.github/workflows/other.yml\n"),
-                         ("needs: [check, sign]\n    permissions:", "needs: [check]\n    permissions:"),
-                         ("    uses: ./.github/workflows/v2-publish-system.yml\n", "    uses: ./.github/workflows/other.yml\n"),
-                         ("needs: [check, sign, publish-optional]\n    permissions:", "needs: [check, sign]\n    permissions:"),
-                         ("!cancelled() && !inputs.nightly && (inputs.publish_system", "!cancelled() && (inputs.publish_system"),
-                         ("    uses: ./.github/workflows/v2-publish.yml\n", "    uses: ./.github/workflows/other.yml\n"),
-                         ("  gate-cloud:\n", "  gate-cloud:\n    permissions:\n      id-token: write\n")):
+        mutations = [(call, call.replace(" && !inputs.nightly", "")),
+                     (call, call.replace("&& inputs.publish", "&& inputs.upload_iso")),
+                     # The downloads wait for both package publishers.
+                     (call, call.replace(" && " + workflow_lint.passed("publish-system"), "")),
+                     ("needs: [check, image, cloud, publish-optional, publish-system]", "needs: [check, image, cloud]"),
+                     ("    uses: ./.github/workflows/v2-publish-optional.yml\n", "    uses: ./.github/workflows/other.yml\n"),
+                     ("    uses: ./.github/workflows/v2-publish-system.yml\n", "    uses: ./.github/workflows/other.yml\n"),
+                     ("needs: " + every[:-1] + ", publish-optional]", "needs: [check, sign, publish-optional]"),
+                     ("    uses: ./.github/workflows/v2-publish.yml\n", "    uses: ./.github/workflows/other.yml\n"),
+                     ("  gate-cloud:\n", "  gate-cloud:\n    permissions:\n      id-token: write\n")]
+        # All or nothing: dropping a job from the package publishers, its result test or its success rule is refused.
+        for job in workflow_lint.EVERY_JOB:
+            mutations.append((optional, optional.replace(f" && {workflow_lint.passed(job)}", "", 1)))
+            mutations.append((optional, optional.replace(f"{job}, ", "", 1)))
+        mutations += [(optional, optional.replace("&& needs.sign.result == 'success'", "")),
+                      (optional, optional.replace("&& !cancelled()", "")),
+                      (optional, optional.replace(" && inputs.publish_optional", " && inputs.publish_optional && !inputs.nightly")),
+                      (workflow_lint.ALL_PASSED + " && inputs.publish_system",
+                       workflow_lint.ALL_PASSED.replace(" && needs.check.result == 'success'", "") + " && inputs.publish_system")]
+        for old, new in mutations:
             self.assertIn(old, build)
             self.assertTrue(workflow_lint.lint(build.replace(old, new, 1), build=True), new)
+        # The image no longer waits for the publication: the smoke tests never need pkg2.
+        self.assertIn("    needs: sign\n    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && !cancelled() && !inputs.optional_only", build)
         inputs = build.split("\npermissions:")[0]
+        # The package repositories are published by every run, images and downloads only on request.
+        self.assertEqual([], workflow_lint.input_defaults(build.splitlines()))
+        for name, wrong in (("publish_optional", "false"), ("publish_system", "false"), ("publish", "true"),
+                            ("upload_iso", "true"), ("cloud_images", "true")):
+            right = "true" if wrong == "false" else "false"
+            found = re.search(rf"      {name}:\n        description: [^\n]+\n        type: boolean\n        default: {right}", build)
+            self.assertTrue(found, name)
+            changed = build.replace(found[0], found[0][:-len(right)] + wrong, 1)
+            self.assertTrue(any(name in problem for problem in workflow_lint.lint(changed, build=True)), name)
+        removed = re.sub(r"(      publish_system:\n(?:        [^\n]+\n)*?)        default: true\n", r"\1", build, count=1)
+        self.assertNotEqual(build, removed)
+        self.assertTrue(any("publish_system" in problem for problem in workflow_lint.lint(removed, build=True)))
+        self.assertIn("inputs.publish && inputs.nightly", build)
         self.assertRegex(inputs, r"publish:\n        description: [^\n]+\n        type: boolean\n        default: false")
         # GitHub workflow_dispatch accepts up to 25 inputs.
         self.assertLessEqual(len(re.findall(r"^      [a-z_]+:$", inputs, re.M)), 25)

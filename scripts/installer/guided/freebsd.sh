@@ -12,7 +12,7 @@ fs_boot_method() {
 		# FreeBSD's arm64 EFI loader exports efi-version. machdep.bootmethod is x86-specific.
 		fs_efi_version=$(kenv -q efi-version) || return 1
 		case "$fs_efi_version" in ''|*[!0-9.]*) return 1 ;; esac
-		printf '%s\n' "$fs_efi_version" | grep -Eq '^[1-9][0-9]{0,4}\.[0-9]{1,5}$' || return 1
+		printf '%s\n' "$fs_efi_version" | grep -E '^[1-9][0-9]{0,4}\.[0-9]{1,5}$' >/dev/null || return 1
 		printf '%s\n' UEFI
 	else
 		sysctl -n machdep.bootmethod 2>/dev/null || kenv -q machdep.bootmethod
@@ -38,8 +38,8 @@ fs_adapter_init() {
 	mkdir -m 700 "$FS_WORK/media" "$FS_WORK/root" "$FS_WORK/fields" "$FS_WORK/seedfields" || return 1
 	FS_IMAGE=/freesense/payload.raw.xz
 	FS_RAW_BYTES=$(cat /freesense/raw.bytes) && FS_RAW_HASH=$(cat /freesense/raw.sha256) && FS_XZ_HASH=$(cat /freesense/xz.sha256) || return 1
-	printf '%s\n' "$FS_RAW_BYTES" | grep -Eq '^[1-9][0-9]{2,17}$' && [ $((FS_RAW_BYTES % 512)) = 0 ] || return 1
-	printf '%s\n' "$FS_RAW_HASH" | grep -Eq '^[0-9a-f]{64}$' && printf '%s\n' "$FS_XZ_HASH" | grep -Eq '^[0-9a-f]{64}$'
+	printf '%s\n' "$FS_RAW_BYTES" | grep -E '^[1-9][0-9]{2,17}$' >/dev/null && [ $((FS_RAW_BYTES % 512)) = 0 ] || return 1
+	printf '%s\n' "$FS_RAW_HASH" | grep -E '^[0-9a-f]{64}$' >/dev/null && printf '%s\n' "$FS_XZ_HASH" | grep -E '^[0-9a-f]{64}$' >/dev/null
 }
 
 fs_adapter_cleanup() {
@@ -78,18 +78,18 @@ fs_disk_fields() {
 fs_adapter_scan() {
 	FS_DISKS=$(sysctl -n kern.disks) && [ -n "$FS_DISKS" ] && sysctl -n kern.geom.conftxt > "$FS_WORK/geom" &&
 		camcontrol devlist -v > "$FS_WORK/cam" || return 1
-	for fs_dev in $FS_DISKS; do printf '%s\n' "$fs_dev" | grep -Eq '^[a-z][a-z0-9]*[0-9]$' || return 1; done
+	for fs_dev in $FS_DISKS; do printf '%s\n' "$fs_dev" | grep -E '^[a-z][a-z0-9]*[0-9]$' >/dev/null || return 1; done
 	fs_scan_media / || return 1
 	fs_uuid=$(kenv -q smbios.system.uuid 2>/dev/null | tr A-F a-f) || fs_uuid=''
-	if printf '%s\n' "$fs_uuid" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'; then
+	if printf '%s\n' "$fs_uuid" | grep -E '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' >/dev/null; then
 		case "$fs_uuid" in 00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff) ;; *) FS_INSTALL_MACHINE_UUID=$fs_uuid ;; esac
 	fi
 	FS_INSTALL_INTERFACES=''
 	fs_interfaces=$(ifconfig -l) || return 1
 	for fs_if in $fs_interfaces; do
 		case "$fs_if" in lo[0-9]*|enc[0-9]*|pflog*|pfsync*|bridge*|vlan*|lagg*|tun*|tap*) continue ;; esac
-		printf '%s\n' "$fs_if" | grep -Eq '^[a-z][a-z0-9]{0,12}[0-9]$' || continue
-		if ifconfig "$fs_if" | grep -Eq '^[[:space:]]+ether [0-9a-f:]+$'; then
+		printf '%s\n' "$fs_if" | grep -E '^[a-z][a-z0-9]{0,12}[0-9]$' >/dev/null || continue
+		if ifconfig "$fs_if" | grep -E '^[[:space:]]+ether [0-9a-f:]+$' >/dev/null; then
 			FS_INSTALL_INTERFACES="${FS_INSTALL_INTERFACES:+$FS_INSTALL_INTERFACES }$fs_if"
 		fi
 	done
@@ -183,7 +183,7 @@ fs_adapter_handoff() {
 	fs_part=$(sysctl -n kern.geom.conftxt | awk -v d="$1" '$1==0 {disk=$3} disk==d && $1==1 && $2=="PART" {
 		for(i=4;i<NF;i++) if($i=="ty" && $(i+1)=="freebsd-ufs") {print $3; found++}
 	} END {exit found!=1}') || return 1
-	printf '%s\n' "$fs_part" | grep -Eq "^$1[p][0-9]+$" || return 1
+	printf '%s\n' "$fs_part" | grep -E "^$1[p][0-9]+$" >/dev/null || return 1
 	fs_include=skip
 	if [ "$2" = plan ] || [ "$FS_INSTALL_USE_SEED" = yes ]; then fs_include=include; fi
 	if [ "$2" = console ] && [ -n "${FS_INSTALL_LAN:-}" ]; then printf '%s' "$FS_INSTALL_LAN" > "$FS_WORK/fields/lan" || return 1; fi

@@ -1,7 +1,13 @@
 name: "2.0 build"
 
-# Build, test and, only on request (publish=true), upload the installer and cloud images as experimental downloads
-# (v2-publish.yml). Optional package snapshots have a separate publication opt-in. The one stored credential is the signing key of the 2.0
+# Nothing is uploaded until the whole run has succeeded: publish-optional and publish-system wait for every other job
+# (skipped optional jobs do not block them), then the downloads (publish) go last: packages first, so the Optional digest
+# baked into an image is live before its download. The smoke tests never contact pkg2; the digest is only written into
+# the image's repository configuration.
+# Build, test and publish the package repositories: the signed Base and System layers with the signed release manifest
+# and the test channel, and the signed Optional snapshot, are uploaded by every run (publish_system and publish_optional
+# default to true; publish_system needs publish_optional), including the nightly start. The installer and cloud images are uploaded as experimental downloads
+# only on request (publish=true, v2-publish.yml), never by a nightly run. The one stored credential is the signing key of the 2.0
 # package repository, in the `sign` job alone, on a GitHub-hosted runner; publication uses the job's OIDC identity.
 #
 # Started by hand (gh workflow run v2-build.yml --ref 2.0) or by the nightly stub of this file on main; never by a push
@@ -49,11 +55,15 @@ on:
         type: boolean
         default: false
       publish_optional:
-        description: Publish the qualified signed Optional snapshot and configure images in this run to use it
+        description: Publish the qualified signed Optional snapshot and configure images in this run to use it (on by default; false skips it)
         type: boolean
-        default: false
+        default: true
       publish_system:
-        description: Publish the signed System repository (v2/system/<digest>/) and move the devel channel file to it
+        description: Publish the Base and System layers (v2/base/, v2/system/), the signed release manifest and move the test channel to it (on by default; needs publish_optional)
+        type: boolean
+        default: true
+      security:
+        description: Mark the release as one that carries upstream security fixes (set by v2-weekly.yml)
         type: boolean
         default: false
       ignore_window:
@@ -89,14 +99,24 @@ jobs:
       build_id: ${{ steps.commits.outputs.build_id }}
     steps:
       - name: Check Optional build and publication inputs
-        if: (inputs.optional_only && (inputs.cloud_images || inputs.publish || inputs.upload_iso)) || ((inputs.publish_optional || inputs.publish_system) && inputs.nightly)
+        if: inputs.optional_only && (inputs.cloud_images || inputs.publish || inputs.upload_iso)
         run: |
-          echo '::error::optional_only excludes image options. Repository publication requires a manual non-nightly run.'
+          echo '::error::optional_only excludes image options.'
+          exit 1
+      - name: A release needs its Optional layer
+        if: inputs.publish_system && !inputs.publish_optional
+        run: |
+          echo '::error::publish_system=true also needs publish_optional=true: a release manifest names all three layers.'
           exit 1
       - name: A publication needs the cloud images
         if: inputs.publish && !inputs.cloud_images
         run: |
           echo '::error::publish=true also needs cloud_images=true'
+          exit 1
+      - name: Image publication is never nightly
+        if: inputs.publish && inputs.nightly
+        run: |
+          echo '::error::publish=true (ISO and cloud images) requires a manual non-nightly run. Package repositories are published by every run.'
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -368,7 +388,12 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: repository-unsigned
-          path: ${{ env.FREESENSE2_HOME }}/work/out/repo
+          path: |
+            ${{ env.FREESENSE2_HOME }}/work/out/repo-base
+            ${{ env.FREESENSE2_HOME }}/work/out/repo-system
+            ${{ env.FREESENSE2_HOME }}/work/out/repo-base.json
+            ${{ env.FREESENSE2_HOME }}/work/out/repo-system.json
+          if-no-files-found: error
           retention-days: 1
       - name: Build or reuse the Optional repository independently
         if: inputs.optional_only || inputs.publish_optional || inputs.cloud_images
@@ -430,8 +455,10 @@ jobs:
     outputs:
       optional_repository_sha256: ${{ steps.optional.outputs.repository_sha256 }}
       optional_record_sha256: ${{ steps.optional.outputs.record_sha256 }}
-      system_repository_sha256: ${{ steps.system.outputs.repository_sha256 }}
-      system_record_sha256: ${{ steps.system.outputs.record_sha256 }}
+      base_repository_sha256: ${{ steps.release.outputs.base_repository_sha256 }}
+      base_record_sha256: ${{ steps.release.outputs.base_record_sha256 }}
+      system_repository_sha256: ${{ steps.release.outputs.system_repository_sha256 }}
+      system_record_sha256: ${{ steps.release.outputs.system_record_sha256 }}
     environment: signing-2.0
     permissions:
       contents: read
@@ -452,6 +479,10 @@ jobs:
           name: repository-unsigned
           path: repository
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: work-check
+          path: check-record
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: inputs.optional_only || inputs.publish_optional || inputs.cloud_images
         with:
           name: optional-repository-unsigned
@@ -468,6 +499,8 @@ jobs:
             [ ! -f "${image}" ] || echo "FREESENSE_BUILDER_IMAGE=${PWD}/${image}" >> "${GITHUB_ENV}"
           done
           echo "FREESENSE_IMAGE_CACHE=${RUNNER_TEMP}/freesense-images" >> "${GITHUB_ENV}"
+      # The key file stays on this throwaway GitHub-hosted runner until the last step shreds it: the release manifest and
+      # the test channel are signed after the Optional qualification.
       - name: Sign the repositories and verify each with the public key
         env:
           SIGNING_KEY_B64: ${{ secrets.FREESENSE_2_PKG_SIGNING_KEY_B64 }}
@@ -475,20 +508,21 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          key=$(mktemp "${RUNNER_TEMP}/signing.XXXXXX")
-          trap 'shred -u "${key}" 2>/dev/null || rm -f "${key}"' EXIT
+          key="${RUNNER_TEMP}/signing.key"
           printf '%s' "${SIGNING_KEY_B64}" | base64 --decode > "${key}"
           unset SIGNING_KEY_B64
           test -s "${key}"
-          build/sign-repo "${PWD}/repository" "${key}" "${PWD}/keys/freesense-2.0-pkg.pub"
+          echo "FREESENSE_SIGNING_KEY_FILE=${key}" >> "${GITHUB_ENV}"
+          build/sign-repo "${PWD}/repository/repo-base" "${key}" "${PWD}/keys/freesense-2.0-pkg.pub"
+          build/sign-repo "${PWD}/repository/repo-system" "${key}" "${PWD}/keys/freesense-2.0-pkg.pub"
           if [[ "${SIGN_OPTIONAL}" == true ]]; then
-            pkg=(repository/All/pkg-[0-9]*.pkg)
+            pkg=(repository/repo-*/All/pkg-[0-9]*.pkg)
             [[ "${#pkg[@]}" == 1 && -f "${pkg[0]}" ]]
             build/sign-repo --pkg "${pkg[0]}" optional-input/optional "${key}" keys/freesense-2.0-pkg.pub
           fi
       - name: Qualify the signed Optional packages on a clean System
         if: inputs.optional_only || inputs.publish_optional || inputs.cloud_images
-        run: python3 -B build/qualify-optional repository optional-input/optional keys/freesense-2.0-pkg.pub
+        run: python3 -B build/qualify-optional repository/repo-system optional-input/optional keys/freesense-2.0-pkg.pub
       - name: Record the qualified Optional repository and build manifest
         if: inputs.optional_only || inputs.publish_optional || inputs.cloud_images
         id: optional
@@ -499,7 +533,7 @@ jobs:
           mkdir optional-snapshot
           tar --sort=name --format=gnu --mtime=@0 --owner=0 --group=0 --numeric-owner --mode='u=rwX,go=rX' \
             --dereference --hard-dereference -C optional-input/optional -cf optional-snapshot/optional-repository.tar .
-          python3 -B build/record_optional.py repository optional-input/optional keys/freesense-2.0-pkg.pub \
+          python3 -B build/record_optional.py repository/repo-system optional-input/optional keys/freesense-2.0-pkg.pub \
             optional-snapshot --stage-key "${OPTIONAL_STAGE_KEY}" >> "${GITHUB_OUTPUT}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: inputs.optional_only || inputs.publish_optional || inputs.cloud_images
@@ -509,31 +543,62 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 1
-      - name: Record the signed System repository for publication
+      # The layers, the release manifest (build/record_release.py writes it unsigned) and the test channel, signed with the
+      # key that signed the repositories. v2-publish-system.yml verifies all of it again before anything is uploaded.
+      - name: Record the layers and sign the release manifest and the test channel
         if: inputs.publish_system
-        id: system
+        id: release
+        env:
+          BUILD_ID: ${{ needs.check.outputs.build_id }}
+          OPTIONAL_DIGEST: ${{ steps.optional.outputs.repository_sha256 }}
+          SECURITY: ${{ inputs.security }}
+          FREESENSE_COMMIT: ${{ needs.check.outputs.freesense }}
         run: |
           set -euo pipefail
-          mkdir system-snapshot
-          tar --sort=name --format=gnu --mtime=@0 --owner=0 --group=0 --numeric-owner --mode='u=rwX,go=rX'             --dereference --hard-dereference -C repository -cf system-snapshot/system-repository.tar .
-          python3 -B build/record_system.py repository system-snapshot >> "${GITHUB_OUTPUT}"
+          mkdir release-snapshot
+          for layer in base system; do
+            tar --sort=name --format=gnu --mtime=@0 --owner=0 --group=0 --numeric-owner --mode='u=rwX,go=rX' \
+              --dereference --hard-dereference -C "repository/repo-${layer}" -cf "release-snapshot/${layer}-repository.tar" .
+            python3 -B scripts/ci/sign_release.py record-layer "${layer}" "repository/repo-${layer}" release-snapshot |
+              sed "s/^/${layer}_/" >> "${GITHUB_OUTPUT}"
+          done
+          previous=$(python3 -B scripts/ci/sign_release.py fetch-previous "${RUNNER_TEMP}/previous-release.json" | sed -n 's/^previous=//p')
+          options=(--previous "${previous}")
+          [[ -n "${previous}" ]] || options=()
+          if [[ "${SECURITY}" == true ]]; then options+=(--security); fi
+          python3 -B build/record_release.py --base repository/repo-base.json --system repository/repo-system.json \
+            --optional optional-input/optional.json \
+            --digest "base=$(sha256sum release-snapshot/base-repository.tar | cut -d' ' -f1)" \
+            --digest "system=$(sha256sum release-snapshot/system-repository.tar | cut -d' ' -f1)" \
+            --digest "optional=${OPTIONAL_DIGEST}" --id "${BUILD_ID}" --freesense-commit "${FREESENSE_COMMIT}" \
+            "${options[@]}" --output "${RUNNER_TEMP}/release-unsigned.json"
+          python3 -B scripts/ci/sign_release.py release --build-id "${BUILD_ID}" --manifest-unsigned "${RUNNER_TEMP}/release-unsigned.json" \
+            --output release-snapshot --base-tar release-snapshot/base-repository.tar --system-tar release-snapshot/system-repository.tar \
+            --optional-digest "${OPTIONAL_DIGEST}" --security "${SECURITY}" \
+            --packages-json check-record/out/packages.json --key-file "${FREESENSE_SIGNING_KEY_FILE}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: inputs.publish_system
         with:
-          name: system-repository-signed
-          path: system-snapshot
+          name: release-signed
+          path: release-snapshot
           compression-level: 0
           if-no-files-found: error
           retention-days: 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: repository-signed
-          path: repository
+          path: |
+            repository/repo-base
+            repository/repo-system
           retention-days: 1
+      - name: Remove the signing key file
+        if: always()
+        run: |
+          [ -z "${FREESENSE_SIGNING_KEY_FILE:-}" ] || shred -u "${FREESENSE_SIGNING_KEY_FILE}" 2>/dev/null || rm -f "${FREESENSE_SIGNING_KEY_FILE}"
 
   publish-optional:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && inputs.publish_optional && !inputs.nightly
-    needs: [check, sign]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && !cancelled() && needs.check.result == 'success' && needs.sign.result == 'success' && (needs.gate-base.result == 'success' || needs.gate-base.result == 'skipped') && (needs.base.result == 'success' || needs.base.result == 'skipped') && (needs.gate-packages.result == 'success' || needs.gate-packages.result == 'skipped') && (needs.packages.result == 'success' || needs.packages.result == 'skipped') && (needs.gate-image.result == 'success' || needs.gate-image.result == 'skipped') && (needs.image.result == 'success' || needs.image.result == 'skipped') && (needs.gate-cloud.result == 'success' || needs.gate-cloud.result == 'skipped') && (needs.cloud.result == 'success' || needs.cloud.result == 'skipped') && inputs.publish_optional
+    needs: [check, gate-base, base, gate-packages, packages, sign, gate-image, image, gate-cloud, cloud]
     permissions:
       contents: read
       id-token: write
@@ -544,21 +609,23 @@ jobs:
       optional_record_sha256: ${{ needs.sign.outputs.optional_record_sha256 }}
 
   publish-system:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && !cancelled() && !inputs.nightly && (inputs.publish_system || inputs.publish_optional) && needs.sign.result == 'success' && (needs.publish-optional.result == 'success' || needs.publish-optional.result == 'skipped')
-    needs: [check, sign, publish-optional]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && !cancelled() && needs.check.result == 'success' && needs.sign.result == 'success' && (needs.gate-base.result == 'success' || needs.gate-base.result == 'skipped') && (needs.base.result == 'success' || needs.base.result == 'skipped') && (needs.gate-packages.result == 'success' || needs.gate-packages.result == 'skipped') && (needs.packages.result == 'success' || needs.packages.result == 'skipped') && (needs.gate-image.result == 'success' || needs.gate-image.result == 'skipped') && (needs.image.result == 'success' || needs.image.result == 'skipped') && (needs.gate-cloud.result == 'success' || needs.gate-cloud.result == 'skipped') && (needs.cloud.result == 'success' || needs.cloud.result == 'skipped') && inputs.publish_system && (needs.publish-optional.result == 'success' || needs.publish-optional.result == 'skipped')
+    needs: [check, gate-base, base, gate-packages, packages, sign, gate-image, image, gate-cloud, cloud, publish-optional]
     permissions:
       contents: read
       id-token: write
     uses: ./.github/workflows/v2-publish-system.yml
     with:
       build_id: ${{ needs.check.outputs.build_id }}
-      system_repository_sha256: ${{ inputs.publish_system && needs.sign.outputs.system_repository_sha256 || '' }}
-      system_record_sha256: ${{ inputs.publish_system && needs.sign.outputs.system_record_sha256 || '' }}
-      optional_digest: ${{ inputs.publish_optional && needs.sign.outputs.optional_repository_sha256 || '' }}
+      base_repository_sha256: ${{ needs.sign.outputs.base_repository_sha256 }}
+      base_record_sha256: ${{ needs.sign.outputs.base_record_sha256 }}
+      system_repository_sha256: ${{ needs.sign.outputs.system_repository_sha256 }}
+      system_record_sha256: ${{ needs.sign.outputs.system_record_sha256 }}
+      optional_digest: ${{ needs.sign.outputs.optional_repository_sha256 }}
 
   gate-image:
-    needs: [sign, publish-optional]
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && !cancelled() && !inputs.optional_only && needs.sign.result == 'success' && ((!inputs.publish_optional && needs.publish-optional.result == 'skipped') || needs.publish-optional.result == 'success')
+    needs: sign
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && !cancelled() && !inputs.optional_only && needs.sign.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -628,12 +695,12 @@ jobs:
             echo "TMPDIR=${HOME}/freesense2/tmp"
             echo "FREESENSE_VM_DISK=${HOME}/freesense2/disk/work.qcow2"
           } >> "${GITHUB_ENV}"
-      - name: Make room for the signed repository
-        run: rm -rf "${FREESENSE2_HOME}/work/out/repo"
+      - name: Make room for the signed repositories
+        run: rm -rf "${FREESENSE2_HOME}/work/out/repo" "${FREESENSE2_HOME}/work/out/repo-base" "${FREESENSE2_HOME}/work/out/repo-system"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: repository-signed
-          path: ${{ env.FREESENSE2_HOME }}/work/out/repo
+          path: ${{ env.FREESENSE2_HOME }}/work/out
       - name: Build and test the installer from the signed repository
         env:
           GH_TOKEN: ${{ github.token }}
@@ -811,8 +878,8 @@ jobs:
           rm -rf ws repos results
 
   publish:
-    needs: [check, image, cloud]
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && inputs.publish && !inputs.nightly && !cancelled() && needs.check.result == 'success' && needs.image.result == 'success' && needs.cloud.result == 'success'
+    needs: [check, image, cloud, publish-optional, publish-system]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && inputs.publish && !inputs.nightly && !cancelled() && needs.check.result == 'success' && needs.image.result == 'success' && needs.cloud.result == 'success' && (needs.publish-optional.result == 'success' || needs.publish-optional.result == 'skipped') && (needs.publish-system.result == 'success' || needs.publish-system.result == 'skipped')
     permissions:
       contents: read
       id-token: write

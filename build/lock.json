@@ -1,6 +1,7 @@
 {
 	"schema": "freesense.build-lock/v1",
 	"target": "amd64",
+	"base_abi": 1,
 	"targets": {
 		"amd64": {"enabled": true, "abi": "FreeBSD:16:amd64"},
 		"arm64": {"enabled": false, "abi": "FreeBSD:16:aarch64"}

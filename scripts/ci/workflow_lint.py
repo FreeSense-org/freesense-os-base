@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
 """The rules every FreeSense 2.0 workflow follows: build only, nothing published, GitHub-hosted runners.
 
+The devel channel is moved only by v2-promote.yml (a manual dispatch with the owner's detached signature and soak evidence;
+broker role v2-promote-writer); v2-weekly.yml (dispatch only; the schedule is a stub on main) may write `actions` and
+`issues`, starts only v2-build.yml with security=true and publishes nothing itself;
+every other workflow publishes to the test channel and may not name devel, --promote or --channel.
 The image and Optional publishers are callable workflows. Each has one GitHub-hosted publish job using the
 publish-2.0 environment and a short-lived OIDC identity. The build calls the image publisher after smoke tests
 for publish=true, and the Optional and System repository publishers after signing and qualification for
-publish_optional=true and publish_system=true. All require an explicit 2.0 branch dispatch and exclude nightlies.
+publish_optional=true and publish_system=true. All require an explicit 2.0 branch dispatch. The image publisher excludes nightlies; the repository publishers
+do not (packages are published by every run), and the inputs keep their defaults: publish_optional and publish_system true,
+publish, upload_iso and cloud_images false.
 
 usage: workflow_lint.py [--dispatcher FILE ...] PATH...
 
@@ -57,14 +63,28 @@ IMAGES = re.compile(r"\.(iso|img|raw|qcow2|vmdk|pkg)\b|work/out/(cloud|iso)(/\*+
 PUBLISH_WORKFLOW = "v2-publish.yml"
 OPTIONAL_PUBLISH_WORKFLOW = "v2-publish-optional.yml"
 SYSTEM_PUBLISH_WORKFLOW = "v2-publish-system.yml"
+PROMOTE_WORKFLOW = "v2-promote.yml"
+WEEKLY_WORKFLOW = "v2-weekly.yml"
 PUBLISH_WORKFLOWS = (PUBLISH_WORKFLOW, OPTIONAL_PUBLISH_WORKFLOW, SYSTEM_PUBLISH_WORKFLOW)
+# Only v2-promote.yml may move the devel channel: no other workflow names it, the promote mode or its broker role.
+DEVEL_ONLY = re.compile(r"--promote\b|--channel\b|v2-promote-writer|channels/devel|v2-promote\.yml", re.IGNORECASE)
 PUBLISH_JOB = "publish"
 PUBLISH_ENVIRONMENT = "    environment: publish-2.0"
 PUBLISH_TOKEN = "      id-token: write"
 PUBLISH_ACTIONS = ("actions/checkout@", "actions/download-artifact@")
 PUBLISH_CONDITION = "    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0'"
+def passed(job: str) -> str:
+    return f"(needs.{job}.result == 'success' || needs.{job}.result == 'skipped')"
+
+
+# Packages first, then downloads: the image publisher runs after both package publishers.
 CALL_CONDITION = (PUBLISH_CONDITION + " && inputs.publish && !inputs.nightly && !cancelled()"
-                  + " && needs.check.result == 'success' && needs.image.result == 'success' && needs.cloud.result == 'success'")
+                  + " && needs.check.result == 'success' && needs.image.result == 'success' && needs.cloud.result == 'success'"
+                  + f" && {passed('publish-optional')} && {passed('publish-system')}")
+# Nothing is uploaded unless every job of the run succeeded or was skipped.
+EVERY_JOB = ("gate-base", "base", "gate-packages", "packages", "gate-image", "image", "gate-cloud", "cloud")
+ALL_PASSED = (PUBLISH_CONDITION + " && !cancelled() && needs.check.result == 'success' && needs.sign.result == 'success' && "
+              + " && ".join(passed(job) for job in EVERY_JOB))
 OWN = re.compile(r"^(\./|FreeSense-org/freesense-os-base/\.github/workflows/[\w.-]+@2\.0$)")
 UNTRUSTED = re.compile(r"\$\{\{[^}]*\b(inputs\.|github\.event\.|github\.head_ref|github\.ref_name)")
 
@@ -111,7 +131,7 @@ def signing_exception(lines: list[str]) -> tuple[set[int], list[str]]:
         problems.append("the signing job names its environment once and its secret once")
     if SIGNING_CONDITION not in [lines[number].rstrip() for number in job]:
         problems.append("the signing job runs only for a dispatch of the 2.0 branch")
-    if any(re.match(r"^\s+[a-z-]+\s*:\s*write", lines[number]) for number in job):
+    if any(re.match(r"^\s+[a-z-]+\s*:\s*writeb", lines[number]) for number in job):
         problems.append("the signing job has no write permission")
     if "      contents: read" not in [lines[number].rstrip() for number in job]:
         problems.append("the signing job sets its own permissions")
@@ -152,18 +172,18 @@ def publish_exception(lines: list[str]) -> tuple[set[int], list[str]]:
     return {environment[0], token[0]}, []
 
 
-SYSTEM_CALL_CONDITION = (PUBLISH_CONDITION + " && !cancelled() && !inputs.nightly && (inputs.publish_system || inputs.publish_optional)"
-                         " && needs.sign.result == 'success' && (needs.publish-optional.result == 'success'"
-                         " || needs.publish-optional.result == 'skipped')")
+SYSTEM_CALL_CONDITION = ALL_PASSED + " && inputs.publish_system && " + passed("publish-optional")
 
 
 def call_exception(lines: list[str], optional: bool = False, system: bool = False) -> tuple[set[int], list[str]]:
     """The OIDC token line of the job of v2-build.yml that calls the publisher, and what is wrong with that job."""
     job = job_range(lines, "publish-system" if system else "publish-optional" if optional else PUBLISH_JOB)
     call = f"    uses: ./.github/workflows/{SYSTEM_PUBLISH_WORKFLOW if system else OPTIONAL_PUBLISH_WORKFLOW if optional else PUBLISH_WORKFLOW}"
-    condition = (SYSTEM_CALL_CONDITION if system else PUBLISH_CONDITION + " && inputs.publish_optional && !inputs.nightly" if optional
+    condition = (SYSTEM_CALL_CONDITION if system else ALL_PASSED + " && inputs.publish_optional" if optional
                  else CALL_CONDITION)
-    required = {"check", "sign", "publish-optional"} if system else {"check", "sign"} if optional else {"check", "image", "cloud"}
+    every = {"check", "sign", *EVERY_JOB}
+    required = ({*every, "publish-optional"} if system else every if optional
+                else {"check", "image", "cloud", "publish-optional", "publish-system"})
     body = [lines[number].rstrip() for number in job]
     token = [number for number in job if lines[number].rstrip() == PUBLISH_TOKEN]
     if not token and call not in body:
@@ -239,19 +259,101 @@ def runner_exception(lines: list[str]) -> tuple[set[int], list[str]]:
     return allowed, problems
 
 
-def lint(text: str, dispatcher: bool = False, build: bool = False, publish: bool = False) -> list[str]:
+# Package repositories are published by every run; images and downloads only on request.
+INPUT_DEFAULTS = {"publish_optional": "true", "publish_system": "true",
+                  "publish": "false", "upload_iso": "false", "cloud_images": "false", "security": "false"}
+
+
+def input_defaults(lines: list[str]) -> list[str]:
+    """What is wrong with the defaults of the publication inputs of v2-build.yml."""
+    found, name = {}, ""
+    for line in lines:
+        if line and not line.startswith(" "):
+            name = ""
+        if match := re.match(r"^      ([a-z_]+):\s*$", line):
+            name = match[1]
+        elif name and (match := re.match(r"^        default:\s*['\"]?([\w.-]*)['\"]?\s*$", line)):
+            found[name] = match[1]
+    return [f"input {key} defaults to {found.get(key, 'nothing')}, it must be {want}"
+            for key, want in INPUT_DEFAULTS.items() if found.get(key) != want]
+
+
+def promote_exception(lines: list[str]) -> tuple[set[int], list[str]]:
+    """The lines of v2-promote.yml that may name the environment and the OIDC token, and what is wrong with it."""
+    job = job_range(lines, "promote")
+    body = [lines[number].rstrip() for number in job]
+    environment = [number for number in job if lines[number].rstrip() == PUBLISH_ENVIRONMENT]
+    token = [number for number in job if lines[number].rstrip() == PUBLISH_TOKEN]
+    problems = []
+    if triggers(lines) != ["workflow_dispatch"]:
+        problems.append("the promotion is started by workflow_dispatch only")
+    jobs = lines[next((n for n, line in enumerate(lines) if line.rstrip() == "jobs:"), len(lines)) + 1:]
+    if [line.rstrip() for line in jobs if re.match(r"^  \S", line)] != ["  promote:"]:
+        problems.append("the promotion has the one job promote")
+    for wanted in (PUBLISH_CONDITION, "    runs-on: ubuntu-24.04", "      contents: read"):
+        if wanted not in body:
+            problems.append(f"the promote job needs the line: {wanted.strip()}")
+    if len(environment) != 1 or len(token) != 1:
+        problems.append("the promote job names its environment once and its token once")
+    text = "\n".join(body)
+    if not re.search(r"SOAK_DAYS\}\"? =~ .*\(\( 10#\$\{SOAK_DAYS\} < 3 \)\)", text, re.DOTALL) or "exit 1" not in text:
+        problems.append("the promote job refuses unless the soak is at least 3 days")
+    if "(( ${#SOAK_NOTE} < 20 ))" not in text:
+        problems.append("the promote job refuses an empty soak note")
+    if text.count("publish_system.py --promote") != 1 or "--build-id" in text or "--artifact" in text:
+        problems.append("the promote job only runs publish_system.py --promote")
+    for name in ("PROMOTE_DOCUMENT_B64", "PROMOTE_SIGNATURE_B64", "PROMOTE_ROLLBACK"):
+        if not re.search(rf"^\s+{name}: \$\{{\{{ inputs\.[a-z_]+ \}}\}}\s*$", text, re.MULTILINE):
+            problems.append(f"the promote job takes {name} from a workflow input: the owner's signature is checked in the job")
+    for number in job:
+        action = re.match(r"^\s*(?:- )?uses\s*:\s*(\S+)", lines[number])
+        if action and not action[1].startswith("actions/checkout@"):
+            problems.append(f"the promote job uses only checkout, not {action[1]}")
+        if re.match(r"^\s+[a-z-]+\s*:\s*write", lines[number]) and lines[number].rstrip() != PUBLISH_TOKEN:
+            problems.append("the promote job has no other write permission")
+    if problems:
+        return set(), [f"{job.start + 1}: {problem}" for problem in problems]
+    return {environment[0], token[0]}, []
+
+
+def weekly_problems(lines: list[str]) -> list[str]:
+    """What is wrong with v2-weekly.yml: dispatch only, the 2.0 branch, starts only v2-build.yml with security=true."""
+    found = []
+    if triggers(lines) != ["workflow_dispatch"]:
+        found.append("the weekly workflow is started by workflow_dispatch only (the schedule lives in the stub on main)")
+    text = "\n".join(lines)
+    for name in ("check", "release"):
+        job = job_range(lines, name)
+        if not any(lines[number].startswith("    if:") and "github.ref == 'refs/heads/2.0'" in lines[number] for number in job):
+            found.append(f"the weekly job {name} runs only for the 2.0 branch")
+    for number, line in enumerate(lines, 1):
+        if re.search(r"\bgh\s+workflow\s+run\b", line) and not re.search(r"\bgh workflow run v2-build\.yml\b.*-f security=true", line):
+            found.append(f"{number}: the weekly workflow only starts v2-build.yml with security=true")
+        if re.search(r"\bgh\s+(release|pr|api)\b|\bgit\s+(push|tag)\b|--field|publish_system=false", line):
+            found.append(f"{number}: the weekly workflow only starts the build and opens an issue")
+    if "weekly.py compare" not in text or "gh workflow run v2-build.yml" not in text:
+        found.append("the weekly workflow compares the package set and starts v2-build.yml")
+    return found
+
+
+def lint(text: str, dispatcher: bool = False, build: bool = False, publish: bool = False, promote: bool = False,
+         weekly: bool = False) -> list[str]:
     lines = code_lines(text)
     allowed_lines, found = signing_exception(lines) if build else (set(), [])
     runner_lines, problems = runner_exception(lines) if build else (set(), [])
     allowed_lines, found = allowed_lines | runner_lines, found + problems
-    publishing, problems = call_exception(lines) if build else publish_exception(lines) if publish else (set(), [])
+    publishing, problems = (call_exception(lines) if build else publish_exception(lines) if publish
+                            else promote_exception(lines) if promote else (set(), []))
     if build:
+        problems += input_defaults(lines)
         for variant in ({"optional": True}, {"system": True}):
             opc, errors = call_exception(lines, **variant)
             publishing |= opc
             problems += errors
     allowed_lines, found = allowed_lines | publishing, found + problems
     for number, line in enumerate(lines, 1):
+        if not promote and DEVEL_ONLY.search(line):
+            found.append(f"{number}: only {PROMOTE_WORKFLOW} may move the devel channel")
         for pattern, why in FORBIDDEN if number - 1 not in allowed_lines else ():
             if re.search(pattern, line, re.IGNORECASE):
                 found.append(f"{number}: {why}")
@@ -263,7 +365,7 @@ def lint(text: str, dispatcher: bool = False, build: bool = False, publish: bool
             found.append(f"{number}: runs-on must name a GitHub-hosted ubuntu label")
     if not any(re.match(r"^permissions\s*:", line) for line in lines):
         found.append("1: set the workflow's permissions")
-    allowed = WRITABLE | ({"actions"} if dispatcher else set())
+    allowed = WRITABLE | ({"actions"} if dispatcher or weekly else set()) | ({"issues"} if weekly else set())
     for number, _, header, body in blocks(lines, "permissions"):
         if "write-all" in header or "read-all" in header:
             found.append(f"{number + 1}: name each permission")
@@ -277,6 +379,8 @@ def lint(text: str, dispatcher: bool = False, build: bool = False, publish: bool
                 found.append(f"{number + 1}: pass inputs and event values to scripts through env, not text substitution")
                 break
     found.extend(image_uploads(lines))
+    if weekly:
+        found.extend(weekly_problems(lines))
     return found
 
 
@@ -315,7 +419,7 @@ def main() -> int:
     failures = 0
     for file in files:
         for problem in lint(file.read_text(encoding="utf-8"), file.resolve() in dispatchers, file.name == SIGNING_WORKFLOW,
-                            file.name in PUBLISH_WORKFLOWS):
+                            file.name in PUBLISH_WORKFLOWS, file.name == PROMOTE_WORKFLOW, file.name == WEEKLY_WORKFLOW):
             print(f"{file.as_posix()}:{problem}")
             failures += 1
     print(f"{len(files)} workflows, {failures} problem(s)")

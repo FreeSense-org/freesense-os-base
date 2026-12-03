@@ -3,8 +3,8 @@
 # everything that belongs to one machine, and write it to a BIOS and UEFI disk, UFS and ZFS, as raw, qcow2 and VMDK,
 # each compressed. The boot files and the disk commands come from the installed System (Installer\CloudImage).
 # Usage: cloud.sh REPO OUT WORK PKG_STATIC ABI PREFIX PUBLIC_KEY UFS_GIB ZFS_GIB PACKAGE...
-#   REPO has the packages in All/ and receives its catalogue. PUBLIC_KEY is the key a signed build verifies later
-#   repositories with, "-" for none. UFS_GIB and ZFS_GIB are the virtual disk sizes; the raw files stay sparse. The images
+#   REPO has the three layer repositories base/, system/ and optional/, each with its packages in All/ (their catalogues
+#   are made here). PUBLIC_KEY is the key a signed build verifies later repositories with, "-" for none. UFS_GIB and ZFS_GIB are the virtual disk sizes; the raw files stay sparse. The images
 #   are PREFIX-<ufs|zfs>.<raw|qcow2|vmdk>.xz in OUT.
 # Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
 set -eu
@@ -38,14 +38,19 @@ command -v qemu-img >/dev/null || die "qemu-img is missing"
 
 mkdir -p "$root/dev" "$root/tmp" "$work/repos" "$images" "$out"
 chmod 1777 "$root/tmp"
-"$pkg" repo -q "$repo"
-printf 'FreeSense: { url: "file://%s", signature_type: "none", enabled: yes }\n' "$repo" > "$work/repos/FreeSense.conf"
+# One repository per layer, named and ranked as on a device: Base, System, Optional.
+for entry in base:30 system:20 optional:10; do
+	layer=${entry%:*}
+	"$pkg" repo -q "$repo/$layer"
+	printf 'FreeSense-%s: { url: "file://%s/%s", signature_type: "none", enabled: yes, priority: %s }\n' "$layer" "$repo" "$layer" "${entry#*:}" \
+		> "$work/repos/FreeSense-$layer.conf"
+done
 
 echo "build/cloud: installing the image root"
 mount -t devfs devfs "$root/dev"
 into() { "$pkg" --rootdir "$root" --repo-conf-dir "$work/repos" -o IGNORE_OSVERSION=yes -o ABI="$abi" "$@"; }
 into update -f
-into install -y -r FreeSense "$@"
+into install -y "$@"
 
 for file in sbin/fsck sbin/fsck_ufs etc/rc.d/fsck \
 	boot/loader.efi boot/pmbr boot/gptboot boot/gptzfsboot boot/kernel/kernel boot/kernel/zfs.ko sbin/growfs etc/rc.d/growfs \
