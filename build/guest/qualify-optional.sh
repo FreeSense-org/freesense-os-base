@@ -34,6 +34,7 @@ echo "Qualification filesystem: ${available_kib} KiB free, ${required_kib} KiB r
 set -f
 # shellcheck disable=SC2046 # one package name per word
 into install -y -r FreeSense-base $(cat base-names)
+# shellcheck disable=SC2046 # one package name per word
 into install -y -r FreeSense-system $(cat system-names)
 chroot "$root" /sbin/ldconfig /lib /usr/lib /usr/local/lib
 mv /work/optional "$root/optional"
