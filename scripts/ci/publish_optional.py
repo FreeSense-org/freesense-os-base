@@ -97,9 +97,11 @@ def snapshot(archive: Path, record: Path, archive_hash: str, record_hash: str, s
 def verify_public(key: str, path: Path, digest: str) -> None:
     url = PUBLIC + "/" + urllib.parse.quote(key, safe="/")
     opener = urllib.request.build_opener(publish.NoRedirect)
+    # The edge refuses the default Python user agent with 403.
+    request = urllib.request.Request(url, headers={"User-Agent": "freesense-v2-publish"})
     for attempt in range(1, publish.ATTEMPTS + 1):
         try:
-            with opener.open(url, timeout=60) as response:
+            with opener.open(request, timeout=60) as response:
                 hashed = hashlib.sha256()
                 count = 0
                 while chunk := response.read(1024 * 1024):
