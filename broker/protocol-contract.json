@@ -21,7 +21,8 @@
   "role_prefixes": {
     "v2-download-writer": "v2",
     "v2-optional-writer": "v2",
-    "v2-package-writer": "v2"
+    "v2-package-writer": "v2",
+    "v2-system-writer": "v2"
   },
   "region": "auto",
   "default_minimum_validity_seconds": 300,
@@ -43,6 +44,7 @@
     "retention-state-writer",
     "v2-download-writer",
     "v2-optional-writer",
-    "v2-package-writer"
+    "v2-package-writer",
+    "v2-system-writer"
   ]
 }

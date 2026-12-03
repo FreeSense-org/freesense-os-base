@@ -59,6 +59,8 @@ const V2_PUBLISH_WORKFLOW =
   `${GITHUB_REPOSITORY}/.github/workflows/v2-publish.yml@${V2_REF}`;
 const V2_PUBLISH_OPTIONAL_WORKFLOW =
   `${GITHUB_REPOSITORY}/.github/workflows/v2-publish-optional.yml@${V2_REF}`;
+const V2_PUBLISH_SYSTEM_WORKFLOW =
+  `${GITHUB_REPOSITORY}/.github/workflows/v2-publish-system.yml@${V2_REF}`;
 
 const REQUEST_SCHEMA = "fsbuild.credential-request/v1";
 const RESPONSE_SCHEMA = "fsbuild.temporary-r2-credentials/v1";
@@ -303,6 +305,24 @@ const ROLE_DEFINITIONS = Object.freeze({
     ttlSeconds: 30 * 60,
     paths() {
       return [`${V2_PREFIX}/optional/`];
+    },
+  },
+  // The System repository publisher writes immutable digest repositories under
+  // v2/system/ and moves the one devel channel file, which names the current
+  // digest of each repository. Only its own reusable workflow qualifies.
+  "v2-system-writer": {
+    ref: V2_REF,
+    prefix: V2_PREFIX,
+    environments: ["publish-2.0"],
+    workflow: "publish-2.0-system",
+    bucket: "packages2",
+    actions: ["GetObject", "HeadObject", "PutObject"],
+    ttlSeconds: 30 * 60,
+    prefixPaths() {
+      return [`${V2_PREFIX}/system/`];
+    },
+    objectPaths() {
+      return [`${V2_PREFIX}/channels/devel.json`];
     },
   },
   "v2-download-writer": {
@@ -799,6 +819,8 @@ function authorizedWorkflow(claims, kind) {
       return v2PublishWorkflow(claims);
     case "publish-2.0-optional":
       return v2PublishWorkflow(claims, V2_PUBLISH_OPTIONAL_WORKFLOW);
+    case "publish-2.0-system":
+      return v2PublishWorkflow(claims, V2_PUBLISH_SYSTEM_WORKFLOW);
     default:
       return false;
   }
@@ -1153,6 +1175,7 @@ export const protocol = Object.freeze({
     v2Build: V2_BUILD_WORKFLOW,
     v2Publish: V2_PUBLISH_WORKFLOW,
     v2PublishOptional: V2_PUBLISH_OPTIONAL_WORKFLOW,
+    v2PublishSystem: V2_PUBLISH_SYSTEM_WORKFLOW,
   }),
 });
 

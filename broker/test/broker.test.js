@@ -940,7 +940,12 @@ describe("identity boundaries", () => {
 describe("2.0 publisher identity", () => {
   const PKG2_BUCKET = "freesense-pkg2";
   const v2Env = Object.freeze({ ...env, R2_PKG2_BUCKET: PKG2_BUCKET });
-  const v2Roles = ["v2-package-writer", "v2-optional-writer", "v2-download-writer"];
+  const v2Roles = ["v2-package-writer", "v2-optional-writer", "v2-system-writer", "v2-download-writer"];
+  const v2Workflow = (role) => role === "v2-optional-writer"
+    ? protocol.workflows.v2PublishOptional
+    : role === "v2-system-writer"
+      ? protocol.workflows.v2PublishSystem
+      : protocol.workflows.v2Publish;
   const v1Roles = Object.keys(protocol.roles).filter((role) => !v2Roles.includes(role));
   const V2_REF = "refs/heads/2.0";
 
@@ -955,9 +960,7 @@ describe("2.0 publisher identity", () => {
   });
   // The Optional role only accepts its own reusable workflow; the others only the system one.
   const v2For = (role, overrides = {}) => v2Claims({
-    job_workflow_ref: role === "v2-optional-writer"
-      ? protocol.workflows.v2PublishOptional
-      : protocol.workflows.v2Publish,
+    job_workflow_ref: v2Workflow(role),
     ...overrides,
   });
   const onMain = (workflow) => workflow.replace("@refs/heads/2.0", "@refs/heads/main");
@@ -980,6 +983,7 @@ describe("2.0 publisher identity", () => {
   for (const [role, bucket, prefixes, objects] of [
     ["v2-package-writer", PKG2_BUCKET, ["v2/repositories/"], ["v2/channels/devel.json"]],
     ["v2-optional-writer", PKG2_BUCKET, ["v2/optional/"], []],
+    ["v2-system-writer", PKG2_BUCKET, ["v2/system/"], ["v2/channels/devel.json"]],
     ["v2-download-writer", DOWNLOAD_BUCKET, ["v2/releases/devel/"], []],
   ]) {
     it(`issues only the ${role} scope`, async () => {
@@ -1002,11 +1006,24 @@ describe("2.0 publisher identity", () => {
       undefined, v2Env);
     assert.equal(response.status, 200);
     await denied("v2-optional-writer", v2Claims(), "the system publish workflow");
-    for (const role of ["v2-package-writer", "v2-download-writer"]) {
+    for (const role of ["v2-package-writer", "v2-download-writer", "v2-system-writer"]) {
       await denied(role, v2Claims({
         job_workflow_ref: protocol.workflows.v2PublishOptional,
       }), "the Optional publish workflow");
     }
+    // The System role accepts its own workflow only; no other role accepts it.
+    assert.equal((await request("v2-system-writer", v2For("v2-system-writer"), undefined, v2Env)).status, 200);
+    await denied("v2-system-writer", v2Claims(), "the image publish workflow");
+    for (const role of ["v2-package-writer", "v2-optional-writer", "v2-download-writer"]) {
+      await denied(role, v2Claims({ job_workflow_ref: protocol.workflows.v2PublishSystem }),
+        "the System publish workflow");
+    }
+    await denied("v2-system-writer", v2For("v2-system-writer", {
+      job_workflow_ref: onMain(protocol.workflows.v2PublishSystem),
+    }), "System publish file from main");
+    await denied("v2-system-writer", v2For("v2-system-writer", {
+      job_workflow_sha: "c".repeat(40),
+    }), "other revision of the System publish file");
     await denied("v2-optional-writer", v2For("v2-optional-writer", {
       job_workflow_ref: onMain(protocol.workflows.v2PublishOptional),
     }), "Optional publish file from main");
@@ -1098,9 +1115,7 @@ describe("2.0 publisher identity", () => {
       await denied(role, v2Claims({
         ref: "refs/heads/main",
         workflow_ref: onMain(protocol.workflows.v2Build),
-        job_workflow_ref: onMain(role === "v2-optional-writer"
-          ? protocol.workflows.v2PublishOptional
-          : protocol.workflows.v2Publish),
+        job_workflow_ref: onMain(v2Workflow(role)),
       }), "2.0 files run on main");
       for (const v1Role of v1Roles) {
         await denied(role, claimsFor(v1Role), `identity of ${v1Role}`);

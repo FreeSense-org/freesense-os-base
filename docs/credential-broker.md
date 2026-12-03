@@ -70,19 +70,20 @@ workflow stores only its small confirmation record at
 
 ## 2.0 publisher
 
-All three roles need: ref `refs/heads/2.0` (protected), a GitHub-hosted runner,
+All four roles need: ref `refs/heads/2.0` (protected), a GitHub-hosted runner,
 environment `publish-2.0`, event `workflow_dispatch`, workflow
 `v2-build.yml@refs/heads/2.0`, and a job inside a reusable workflow of the same
 commit. `v2-package-writer` and `v2-download-writer` accept only
 `v2-publish.yml@refs/heads/2.0`; `v2-optional-writer` accepts only
-`v2-publish-optional.yml@refs/heads/2.0`, so neither workflow can use the
-other's role. Sessions last 30 minutes and
+`v2-publish-optional.yml@refs/heads/2.0`; `v2-system-writer` accepts only
+`v2-publish-system.yml@refs/heads/2.0`, so no workflow can use another's role. Sessions last 30 minutes and
 grant `GetObject`, `HeadObject` and `PutObject` only.
 
 | Role | Bucket | Writable | Response prefix |
 |---|---|---|---|
 | `v2-package-writer` | `freesense-pkg2` (`pkg2.freesense.org`) | `v2/repositories/` and the object `v2/channels/devel.json` | `v2` |
 | `v2-optional-writer` | `freesense-pkg2` (`pkg2.freesense.org`) | `v2/optional/` | `v2` |
+| `v2-system-writer` | `freesense-pkg2` (`pkg2.freesense.org`) | `v2/system/` and the object `v2/channels/devel.json` | `v2` |
 | `v2-download-writer` | `freesense-downloads` | `v2/releases/devel/` | `v2` |
 
 R2 cannot restrict a session to creating objects. The publisher must upload
