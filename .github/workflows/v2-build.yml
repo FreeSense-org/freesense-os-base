@@ -514,10 +514,10 @@ jobs:
           test -s "${key}"
           echo "FREESENSE_SIGNING_KEY_FILE=${key}" >> "${GITHUB_ENV}"
           build/sign-repo "${PWD}/repository/repo-base" "${key}" "${PWD}/keys/freesense-2.0-pkg.pub"
-          build/sign-repo "${PWD}/repository/repo-system" "${key}" "${PWD}/keys/freesense-2.0-pkg.pub"
+          pkg=(repository/repo-base/All/pkg-[0-9]*.pkg)
+          [[ "${#pkg[@]}" == 1 && -f "${pkg[0]}" ]]
+          build/sign-repo --pkg "${pkg[0]}" "${PWD}/repository/repo-system" "${key}" "${PWD}/keys/freesense-2.0-pkg.pub"
           if [[ "${SIGN_OPTIONAL}" == true ]]; then
-            pkg=(repository/repo-*/All/pkg-[0-9]*.pkg)
-            [[ "${#pkg[@]}" == 1 && -f "${pkg[0]}" ]]
             build/sign-repo --pkg "${pkg[0]}" optional-input/optional "${key}" keys/freesense-2.0-pkg.pub
           fi
       - name: Qualify the signed Optional packages on a clean System
