@@ -81,4 +81,5 @@ jobs:
           PROMOTE_ROLLBACK: ${{ inputs.rollback }}
           SOAK_DAYS: ${{ inputs.soak_days }}
           SOAK_NOTE: ${{ inputs.soak_note }}
-        run: python3 -B scripts/ci/publish_system.py --promote --evidence "soak ${SOAK_DAYS} days: ${SOAK_NOTE}"
+        run: |
+          python3 -B scripts/ci/publish_system.py --promote --evidence "soak ${SOAK_DAYS} days: ${SOAK_NOTE}"
