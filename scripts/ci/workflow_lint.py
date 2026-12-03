@@ -3,8 +3,8 @@
 
 The image and Optional publishers are callable workflows. Each has one GitHub-hosted publish job using the
 publish-2.0 environment and a short-lived OIDC identity. The build calls the image publisher after smoke tests
-for publish=true, and the Optional publisher after signing and qualification for publish_optional=true.
-Both require an explicit 2.0 branch dispatch and exclude nightlies.
+for publish=true, and the Optional and System repository publishers after signing and qualification for
+publish_optional=true and publish_system=true. All require an explicit 2.0 branch dispatch and exclude nightlies.
 
 usage: workflow_lint.py [--dispatcher FILE ...] PATH...
 
@@ -56,6 +56,8 @@ IMAGES = re.compile(r"\.(iso|img|raw|qcow2|vmdk|pkg)\b|work/out/(cloud|iso)(/\*+
 # The publication exception.
 PUBLISH_WORKFLOW = "v2-publish.yml"
 OPTIONAL_PUBLISH_WORKFLOW = "v2-publish-optional.yml"
+SYSTEM_PUBLISH_WORKFLOW = "v2-publish-system.yml"
+PUBLISH_WORKFLOWS = (PUBLISH_WORKFLOW, OPTIONAL_PUBLISH_WORKFLOW, SYSTEM_PUBLISH_WORKFLOW)
 PUBLISH_JOB = "publish"
 PUBLISH_ENVIRONMENT = "    environment: publish-2.0"
 PUBLISH_TOKEN = "      id-token: write"
@@ -150,12 +152,18 @@ def publish_exception(lines: list[str]) -> tuple[set[int], list[str]]:
     return {environment[0], token[0]}, []
 
 
-def call_exception(lines: list[str], optional: bool = False) -> tuple[set[int], list[str]]:
+SYSTEM_CALL_CONDITION = (PUBLISH_CONDITION + " && !cancelled() && !inputs.nightly && (inputs.publish_system || inputs.publish_optional)"
+                         " && needs.sign.result == 'success' && (needs.publish-optional.result == 'success'"
+                         " || needs.publish-optional.result == 'skipped')")
+
+
+def call_exception(lines: list[str], optional: bool = False, system: bool = False) -> tuple[set[int], list[str]]:
     """The OIDC token line of the job of v2-build.yml that calls the publisher, and what is wrong with that job."""
-    job = job_range(lines, "publish-optional" if optional else PUBLISH_JOB)
-    call = f"    uses: ./.github/workflows/{OPTIONAL_PUBLISH_WORKFLOW if optional else PUBLISH_WORKFLOW}"
-    condition = PUBLISH_CONDITION + " && inputs.publish_optional && !inputs.nightly" if optional else CALL_CONDITION
-    required = {"check", "sign"} if optional else {"check", "image", "cloud"}
+    job = job_range(lines, "publish-system" if system else "publish-optional" if optional else PUBLISH_JOB)
+    call = f"    uses: ./.github/workflows/{SYSTEM_PUBLISH_WORKFLOW if system else OPTIONAL_PUBLISH_WORKFLOW if optional else PUBLISH_WORKFLOW}"
+    condition = (SYSTEM_CALL_CONDITION if system else PUBLISH_CONDITION + " && inputs.publish_optional && !inputs.nightly" if optional
+                 else CALL_CONDITION)
+    required = {"check", "sign", "publish-optional"} if system else {"check", "sign"} if optional else {"check", "image", "cloud"}
     body = [lines[number].rstrip() for number in job]
     token = [number for number in job if lines[number].rstrip() == PUBLISH_TOKEN]
     if not token and call not in body:
@@ -238,9 +246,10 @@ def lint(text: str, dispatcher: bool = False, build: bool = False, publish: bool
     allowed_lines, found = allowed_lines | runner_lines, found + problems
     publishing, problems = call_exception(lines) if build else publish_exception(lines) if publish else (set(), [])
     if build:
-        opc, errors = call_exception(lines, optional=True)
-        publishing |= opc
-        problems += errors
+        for variant in ({"optional": True}, {"system": True}):
+            opc, errors = call_exception(lines, **variant)
+            publishing |= opc
+            problems += errors
     allowed_lines, found = allowed_lines | publishing, found + problems
     for number, line in enumerate(lines, 1):
         for pattern, why in FORBIDDEN if number - 1 not in allowed_lines else ():
@@ -306,7 +315,7 @@ def main() -> int:
     failures = 0
     for file in files:
         for problem in lint(file.read_text(encoding="utf-8"), file.resolve() in dispatchers, file.name == SIGNING_WORKFLOW,
-                            file.name in (PUBLISH_WORKFLOW, OPTIONAL_PUBLISH_WORKFLOW)):
+                            file.name in PUBLISH_WORKFLOWS):
             print(f"{file.as_posix()}:{problem}")
             failures += 1
     print(f"{len(files)} workflows, {failures} problem(s)")

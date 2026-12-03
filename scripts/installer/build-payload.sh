@@ -51,10 +51,11 @@ sysrc -f "$root/boot/loader.conf" autoboot_delay=3 beastie_disable=NO loader_log
     comconsole_speed=115200 boot_multicons=YES boot_mute=YES init_rc=/usr/local/FreeSense/boot/rc >/dev/null
 # FreeBSD accepts uid 0 logins (root and the administrator account) only on terminals marked secure: the physical consoles.
 awk 'BEGIN {OFS="\t"}
-     $1=="ttyv0" || $1=="ttyu0" {print $1,"\"/usr/local/sbin/freesense-console\"","vt100","on secure"; next}
+     $1=="ttyv0" || $1=="ttyu0" {print $1,"\"/usr/local/sbin/freesense-console\"","vt100",($1=="ttyu0" ? "onifexists" : "on") " secure"; next}
      $1=="console" {print $1,"none","unknown","off secure"; next}
      $1~/^tty[uv][0-9a-f]+$/ {print $1,"none","unknown","off"; next}
-     {print}' "$root/etc/ttys" >"$work/ttys"
+     {print}
+     END {print "cuau0","none","unknown","off secure"}' "$root/etc/ttys" >"$work/ttys"
 install -m 0644 "$work/ttys" "$root/etc/ttys"
 
 echo "[3] PHP 8.6.0 runtime"

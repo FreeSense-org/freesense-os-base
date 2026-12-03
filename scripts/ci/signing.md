@@ -24,6 +24,14 @@ Contract between `.github/workflows/v2-build.yml` and the build driver.
 - `optional_only=true` builds and qualifies the Optional artifact without assembling images. During qualification
   only the signed repositories and public key enter a fresh FreeBSD VM. The canary installs and removes
   Status Traffic Totals over loopback HTTP using the freshly installed System and an isolated pkg repository configuration.
+- `publish_system=true` publishes the signed System repository (the stage `repo` output) to
+  `v2/system/<sha256 of its tar>/amd64/` of `freesense-pkg2`, then moves `v2/channels/devel.json`, which names the
+  current digest of each repository (`repositories.system`, `repositories.optional`; each with digest, URL and build ID).
+  `publish_optional=true` in the same run adds the Optional digest. A run that publishes only one repository leaves the
+  other entry as it is. The publisher (`scripts/ci/publish_system.py`, workflow `v2-publish-system.yml`, broker role
+  `v2-system-writer`) checks the key pin, uploads payloads first and `complete.json` last, verifies each object through
+  pkg2, checks the receipt of every digest it names and writes the channel file last, with `If-Match` on the ETag it read.
+  A channel file of another schema or with an invalid entry is never replaced. Digest paths are never overwritten.
 - `publish_optional=true` requests a separate snapshot publication. The snapshot URL uses the SHA-256 of the
   signed repository tar. The publisher verifies every object through pkg2 before reporting success. An image made
   with this option carries the verified snapshot URL. An existing image needs a new trusted key and matching

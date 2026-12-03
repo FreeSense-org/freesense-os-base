@@ -36,10 +36,10 @@ class OptionalSession(publish.Session):
 
 def require_release_key(pin: str, public_key: Path) -> None:
     publish.require(publish.HEX.fullmatch(pin) and pin != TEST_KEY_SHA256 and publish.sha256(public_key) == pin,
-                    "the Optional repository needs its approved production signing key")
+                    "the package repositories need their approved production signing key")
 
 
-def members(archive: Path, staging: Path) -> dict[str, Path]:
+def members(archive: Path, staging: Path, label: str = "Optional") -> dict[str, Path]:
     """Accept only native catalogues and flat package filenames. Never extract an archive-selected filesystem path."""
     found = {}
     (staging / "All").mkdir()
@@ -49,7 +49,7 @@ def members(archive: Path, staging: Path) -> dict[str, Path]:
             if member.isdir() and name in (".", "", "All"):
                 continue
             publish.require(member.type in (tarfile.REGTYPE, tarfile.AREGTYPE) and (name in CATALOGUES or
-                            name.startswith("All/") and PACKAGE.fullmatch(name[4:])), "unexpected Optional repository member")
+                            name.startswith("All/") and PACKAGE.fullmatch(name[4:])), f"unexpected {label} repository member")
             publish.require(name not in found and 0 < member.size <= publish.MAX_OBJECT, "duplicate, empty or oversized repository member")
             # A regular member cannot contain more file bytes than the verified, uncompressed tar.
             dest = staging / name
@@ -60,21 +60,22 @@ def members(archive: Path, staging: Path) -> dict[str, Path]:
     return found
 
 
-def snapshot(archive: Path, record: Path, archive_hash: str, record_hash: str, staging: Path) -> list:
+def snapshot(archive: Path, record: Path, archive_hash: str, record_hash: str, staging: Path,
+             repository: str = "FreeSense-optional", schema: str = "freesense.v2-optional/v1", label: str = "Optional") -> list:
     publish.require(all(publish.HEX.fullmatch(d) for d in (archive_hash, record_hash)), "invalid signing job checksum")
     publish.require(publish.sha256(archive) == archive_hash and publish.sha256(record) == record_hash,
-                    "the Optional handoff differs from the signing job checksums")
+                    f"the {label} handoff differs from the signing job checksums")
     inventory = publish.load(record)
-    publish.require(inventory.get("repository") == "FreeSense-optional", "unexpected repository in Optional build record")
+    publish.require(inventory.get("repository") == repository, f"unexpected repository in {label} build record")
     expected = {}
     for entry in inventory["packages"]:
         name = entry["file"]
         publish.require(isinstance(name, str) and PACKAGE.fullmatch(name) and name not in expected
                         and isinstance(entry["sha256"], str) and publish.HEX.fullmatch(entry["sha256"])
-                        and type(entry["size"]) is int and entry["size"] > 0, "invalid Optional package record")
+                        and type(entry["size"]) is int and entry["size"] > 0, f"invalid {label} package record")
         expected[name] = entry
-    publish.require(expected, "the Optional build record has no packages")
-    found = members(archive, staging)
+    publish.require(expected, f"the {label} build record has no packages")
+    found = members(archive, staging, label)
     publish.require(set(expected) == {n[4:] for n in found if n.startswith("All/")}, "package inventory mismatch")
     objects = []
     # Publish payloads first so package clients can never observe a signed catalogue with missing payloads.
@@ -88,7 +89,7 @@ def snapshot(archive: Path, record: Path, archive_hash: str, record_hash: str, s
         objects.append((name, path, digest))
     # Receipt describes this exact repository; a later build with identical signed bytes gets the same receipt.
     receipt = staging / "complete.json"
-    receipt.write_text(json.dumps({"schema": "freesense.v2-optional/v1", "architecture": "amd64", "fingerprint": archive_hash,
+    receipt.write_text(json.dumps({"schema": schema, "architecture": "amd64", "fingerprint": archive_hash,
                                    "files": [{"path": name, "size": path.stat().st_size, "sha256": digest}
                                              for name, path, digest in objects]}, indent=1) + "\n", encoding="utf-8", newline="\n")
     return [*objects, ("complete.json", receipt, publish.sha256(receipt))]
@@ -120,9 +121,10 @@ def verify_public(key: str, path: Path, digest: str) -> None:
         time.sleep(attempt * attempt)
 
 
-def upload(objects: list, fingerprint: str, session: OptionalSession, run=publish.aws, verify=verify_public) -> str:
+def upload(objects: list, fingerprint: str, session: publish.Session, run=publish.aws, verify=verify_public,
+           root: str = ROOT) -> str:
     publish.require(publish.HEX.fullmatch(fingerprint), "invalid repository fingerprint")
-    prefix = f"{ROOT}/{fingerprint}/amd64"
+    prefix = f"{root}/{fingerprint}/amd64"
     for name, path, digest in objects:
         key = publish.put_immutable(f"{prefix}/{name}", path, digest, session, run)
         verify(key, path, digest)

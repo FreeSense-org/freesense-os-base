@@ -66,6 +66,10 @@ mkdir -p "$root/var/cache/pkg" "$root/tmp" "$root/cf" "$root/media/repo" "$root/
 chmod 1777 "$root/tmp"
 rm -f "$root/etc/hostid" "$root/boot/entropy"
 cp -R "$media/." "$root/media/repo/"
+# The installed system reports this build ID as its version (Installer\Installation reads it).
+if [ -n "${FREESENSE_BUILD_ID:-}" ]; then
+	printf '%s\n' "$FREESENSE_BUILD_ID" > "$root/etc/freesense-build"
+fi
 if [ -n "${FREESENSE_PKG2_SNAPSHOT:-}" ]; then
 	[ -s "$root$keypath" ] || { echo "ERROR: pkg2 snapshot requires the signing key" >&2; exit 1; }
 	printf '%s' "$FREESENSE_PKG2_SNAPSHOT" > "$root$keypath.optional"

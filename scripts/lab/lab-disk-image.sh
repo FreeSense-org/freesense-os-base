@@ -16,10 +16,11 @@ makefs -t ffs -o version=2,label=rootfs -s 2000m root.img $R >/dev/null
 mkimg -s gpt -p efi:=esp.img -p freebsd-ufs/rootfs:=root.img -o freesense.raw; ls -l freesense.raw
 # Same console entries as build-payload.sh: the physical consoles run the FreeSense console.
 awk 'BEGIN {OFS="\t"}
-     $1=="ttyv0" || $1=="ttyu0" {print $1,"\"/usr/local/sbin/freesense-console\"","vt100","on secure"; next}
+     $1=="ttyv0" || $1=="ttyu0" {print $1,"\"/usr/local/sbin/freesense-console\"","vt100",($1=="ttyu0" ? "onifexists" : "on") " secure"; next}
      $1=="console" {print $1,"none","unknown","off secure"; next}
      $1~/^tty[uv][0-9a-f]+$/ {print $1,"none","unknown","off"; next}
-     {print}' $R/etc/ttys > /build/ttys.new && install -m 0644 /build/ttys.new $R/etc/ttys
+     {print}
+     END {print "cuau0","none","unknown","off secure"}' $R/etc/ttys > /build/ttys.new && install -m 0644 /build/ttys.new $R/etc/ttys
 cd /build/img4; rm -f root.img freesense.raw
 makefs -t ffs -o version=2,label=rootfs -s 2000m root.img root >/dev/null
 mkimg -s gpt -p efi:=esp.img -p freebsd-ufs/rootfs:=root.img -o freesense.raw

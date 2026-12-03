@@ -52,6 +52,10 @@ on:
         description: Publish the qualified signed Optional snapshot and configure images in this run to use it
         type: boolean
         default: false
+      publish_system:
+        description: Publish the signed System repository (v2/system/<digest>/) and move the devel channel file to it
+        type: boolean
+        default: false
       ignore_window:
         description: Start outside 20:00-02:00 UTC and run past 06:00 (never past 1.x work)
         type: boolean
@@ -85,9 +89,9 @@ jobs:
       build_id: ${{ steps.commits.outputs.build_id }}
     steps:
       - name: Check Optional build and publication inputs
-        if: (inputs.optional_only && (inputs.cloud_images || inputs.publish || inputs.upload_iso)) || (inputs.publish_optional && inputs.nightly)
+        if: (inputs.optional_only && (inputs.cloud_images || inputs.publish || inputs.upload_iso)) || ((inputs.publish_optional || inputs.publish_system) && inputs.nightly)
         run: |
-          echo '::error::optional_only excludes image options. Optional publication requires a manual non-nightly run.'
+          echo '::error::optional_only excludes image options. Repository publication requires a manual non-nightly run.'
           exit 1
       - name: A publication needs the cloud images
         if: inputs.publish && !inputs.cloud_images
@@ -426,6 +430,8 @@ jobs:
     outputs:
       optional_repository_sha256: ${{ steps.optional.outputs.repository_sha256 }}
       optional_record_sha256: ${{ steps.optional.outputs.record_sha256 }}
+      system_repository_sha256: ${{ steps.system.outputs.repository_sha256 }}
+      system_record_sha256: ${{ steps.system.outputs.record_sha256 }}
     environment: signing-2.0
     permissions:
       contents: read
@@ -503,6 +509,22 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 1
+      - name: Record the signed System repository for publication
+        if: inputs.publish_system
+        id: system
+        run: |
+          set -euo pipefail
+          mkdir system-snapshot
+          tar --sort=name --format=gnu --mtime=@0 --owner=0 --group=0 --numeric-owner --mode='u=rwX,go=rX'             --dereference --hard-dereference -C repository -cf system-snapshot/system-repository.tar .
+          python3 -B build/record_system.py repository system-snapshot >> "${GITHUB_OUTPUT}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.publish_system
+        with:
+          name: system-repository-signed
+          path: system-snapshot
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: repository-signed
@@ -520,6 +542,19 @@ jobs:
       build_id: ${{ needs.check.outputs.build_id }}
       optional_repository_sha256: ${{ needs.sign.outputs.optional_repository_sha256 }}
       optional_record_sha256: ${{ needs.sign.outputs.optional_record_sha256 }}
+
+  publish-system:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && !cancelled() && !inputs.nightly && (inputs.publish_system || inputs.publish_optional) && needs.sign.result == 'success' && (needs.publish-optional.result == 'success' || needs.publish-optional.result == 'skipped')
+    needs: [check, sign, publish-optional]
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/v2-publish-system.yml
+    with:
+      build_id: ${{ needs.check.outputs.build_id }}
+      system_repository_sha256: ${{ inputs.publish_system && needs.sign.outputs.system_repository_sha256 || '' }}
+      system_record_sha256: ${{ inputs.publish_system && needs.sign.outputs.system_record_sha256 || '' }}
+      optional_digest: ${{ inputs.publish_optional && needs.sign.outputs.optional_repository_sha256 || '' }}
 
   gate-image:
     needs: [sign, publish-optional]

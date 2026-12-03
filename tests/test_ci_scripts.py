@@ -47,7 +47,7 @@ class WorkflowRules(unittest.TestCase):
     def test_the_committed_workflows_pass(self):
         for path in sorted(WORKFLOWS.glob("*.yml")):
             self.assertEqual([], workflow_lint.lint(path.read_text(encoding="utf-8"), build=path.name == "v2-build.yml",
-                                                    publish=path.name in ("v2-publish.yml", "v2-publish-optional.yml")), path.name)
+                                                    publish=path.name in workflow_lint.PUBLISH_WORKFLOWS), path.name)
 
     def test_publication_and_credentials_are_refused(self):
         self.assertEqual([], workflow_lint.lint(CLEAN))
@@ -128,16 +128,31 @@ class WorkflowRules(unittest.TestCase):
             self.assertIn(old, publisher)
             self.assertTrue(workflow_lint.lint(publisher.replace(old, new, 1), publish=True), new)
 
+    def test_the_repository_publishers_keep_the_publisher_shape(self):
+        for name in ("v2-publish-optional.yml", "v2-publish-system.yml"):
+            publisher = (WORKFLOWS / name).read_text(encoding="utf-8")
+            self.assertEqual([], workflow_lint.lint(publisher, publish=True), name)
+            self.assertRefused(publisher)
+            for old, new in (("environment: publish-2.0", "environment: production"),
+                             ("      id-token: write\n", "      id-token: write\n      actions: write\n"),
+                             ("actions/download-artifact@", "actions/upload-artifact@"),
+                             ("    runs-on: ubuntu-24.04\n", "    runs-on: [self-hosted, build-runner]\n")):
+                self.assertIn(old, publisher)
+                self.assertTrue(workflow_lint.lint(publisher.replace(old, new, 1), publish=True), (name, new))
+
     def test_publication_is_asked_for_and_follows_the_smoke_tests(self):
         build = (WORKFLOWS / "v2-build.yml").read_text(encoding="utf-8")
         call = ("    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && inputs.publish && !inputs.nightly"
                 " && !cancelled() && needs.check.result == 'success' && needs.image.result == 'success' && needs.cloud.result == 'success'\n")
         self.assertEqual(1, build.count(call))
-        self.assertEqual(2, build.count("id-token"))
+        self.assertEqual(3, build.count("id-token"))
         for old, new in ((call, call.replace(" && !inputs.nightly", "")),
                          (call, call.replace("&& inputs.publish", "&& inputs.upload_iso")),
                          ("    uses: ./.github/workflows/v2-publish-optional.yml\n", "    uses: ./.github/workflows/other.yml\n"),
                          ("needs: [check, sign]\n    permissions:", "needs: [check]\n    permissions:"),
+                         ("    uses: ./.github/workflows/v2-publish-system.yml\n", "    uses: ./.github/workflows/other.yml\n"),
+                         ("needs: [check, sign, publish-optional]\n    permissions:", "needs: [check, sign]\n    permissions:"),
+                         ("!cancelled() && !inputs.nightly && (inputs.publish_system", "!cancelled() && (inputs.publish_system"),
                          ("    uses: ./.github/workflows/v2-publish.yml\n", "    uses: ./.github/workflows/other.yml\n"),
                          ("  gate-cloud:\n", "  gate-cloud:\n    permissions:\n      id-token: write\n")):
             self.assertIn(old, build)
