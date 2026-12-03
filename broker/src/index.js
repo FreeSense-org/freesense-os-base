@@ -61,6 +61,8 @@ const V2_PUBLISH_OPTIONAL_WORKFLOW =
   `${GITHUB_REPOSITORY}/.github/workflows/v2-publish-optional.yml@${V2_REF}`;
 const V2_PUBLISH_SYSTEM_WORKFLOW =
   `${GITHUB_REPOSITORY}/.github/workflows/v2-publish-system.yml@${V2_REF}`;
+const V2_PROMOTE_WORKFLOW =
+  `${GITHUB_REPOSITORY}/.github/workflows/v2-promote.yml@${V2_REF}`;
 
 const REQUEST_SCHEMA = "fsbuild.credential-request/v1";
 const RESPONSE_SCHEMA = "fsbuild.temporary-r2-credentials/v1";
@@ -307,9 +309,13 @@ const ROLE_DEFINITIONS = Object.freeze({
       return [`${V2_PREFIX}/optional/`];
     },
   },
-  // The System repository publisher writes immutable digest repositories under
-  // v2/system/ and moves the one devel channel file, which names the current
-  // digest of each repository. Only its own reusable workflow qualifies.
+  // The release publisher writes the immutable Base and System digest
+  // repositories (v2/base/, v2/system/), the immutable signed release manifests
+  // (v2/releases/), the trust root (v2/trust/root.json, replaced only when its
+  // version is higher) and moves the test channel, each file with its .sig.
+  // Only its own reusable workflow qualifies. It cannot move the devel channel:
+  // only v2-promote-writer can, and only with the owner's signature (checked by
+  // the workflow, which holds no promote key).
   "v2-system-writer": {
     ref: V2_REF,
     prefix: V2_PREFIX,
@@ -319,10 +325,39 @@ const ROLE_DEFINITIONS = Object.freeze({
     actions: ["GetObject", "HeadObject", "PutObject"],
     ttlSeconds: 30 * 60,
     prefixPaths() {
-      return [`${V2_PREFIX}/system/`];
+      return [
+        `${V2_PREFIX}/base/`,
+        `${V2_PREFIX}/system/`,
+        `${V2_PREFIX}/releases/`,
+      ];
     },
     objectPaths() {
-      return [`${V2_PREFIX}/channels/devel.json`];
+      return [
+        `${V2_PREFIX}/channels/test.json`,
+        `${V2_PREFIX}/channels/test.json.sig`,
+        `${V2_PREFIX}/trust/root.json`,
+        `${V2_PREFIX}/trust/root.json.sig`,
+      ];
+    },
+  },
+  // The promotion writes the devel channel file and its detached signature
+  // and uploads nothing else. It reads test.json and the release manifest
+  // through pkg2. Only v2-promote.yml, dispatched by hand on the 2.0 branch,
+  // qualifies; the promote private key is never in GitHub.
+  "v2-promote-writer": {
+    ref: V2_REF,
+    prefix: V2_PREFIX,
+    environments: ["publish-2.0"],
+    workflow: "promote-2.0",
+    bucket: "packages2",
+    actions: ["GetObject", "HeadObject", "PutObject"],
+    ttlSeconds: 30 * 60,
+    pathKind: "object",
+    paths() {
+      return [
+        `${V2_PREFIX}/channels/devel.json`,
+        `${V2_PREFIX}/channels/devel.json.sig`,
+      ];
     },
   },
   "v2-download-writer": {
@@ -821,6 +856,8 @@ function authorizedWorkflow(claims, kind) {
       return v2PublishWorkflow(claims, V2_PUBLISH_OPTIONAL_WORKFLOW);
     case "publish-2.0-system":
       return v2PublishWorkflow(claims, V2_PUBLISH_SYSTEM_WORKFLOW);
+    case "promote-2.0":
+      return directWorkflow(claims, V2_PROMOTE_WORKFLOW, ["workflow_dispatch"]);
     default:
       return false;
   }
@@ -1176,6 +1213,7 @@ export const protocol = Object.freeze({
     v2Publish: V2_PUBLISH_WORKFLOW,
     v2PublishOptional: V2_PUBLISH_OPTIONAL_WORKFLOW,
     v2PublishSystem: V2_PUBLISH_SYSTEM_WORKFLOW,
+    v2Promote: V2_PROMOTE_WORKFLOW,
   }),
 });
 

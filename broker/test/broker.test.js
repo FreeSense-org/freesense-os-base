@@ -940,12 +940,14 @@ describe("identity boundaries", () => {
 describe("2.0 publisher identity", () => {
   const PKG2_BUCKET = "freesense-pkg2";
   const v2Env = Object.freeze({ ...env, R2_PKG2_BUCKET: PKG2_BUCKET });
-  const v2Roles = ["v2-package-writer", "v2-optional-writer", "v2-system-writer", "v2-download-writer"];
+  const v2Roles = ["v2-package-writer", "v2-optional-writer", "v2-system-writer", "v2-promote-writer", "v2-download-writer"];
   const v2Workflow = (role) => role === "v2-optional-writer"
     ? protocol.workflows.v2PublishOptional
     : role === "v2-system-writer"
       ? protocol.workflows.v2PublishSystem
-      : protocol.workflows.v2Publish;
+      : role === "v2-promote-writer"
+        ? protocol.workflows.v2Promote
+        : protocol.workflows.v2Publish;
   const v1Roles = Object.keys(protocol.roles).filter((role) => !v2Roles.includes(role));
   const V2_REF = "refs/heads/2.0";
 
@@ -959,7 +961,9 @@ describe("2.0 publisher identity", () => {
     ...overrides,
   });
   // The Optional role only accepts its own reusable workflow; the others only the system one.
+  // The promote workflow is dispatched by hand: it is its own caller, not called by the build.
   const v2For = (role, overrides = {}) => v2Claims({
+    ...(role === "v2-promote-writer" ? { workflow_ref: protocol.workflows.v2Promote } : {}),
     job_workflow_ref: v2Workflow(role),
     ...overrides,
   });
@@ -978,12 +982,17 @@ describe("2.0 publisher identity", () => {
     assert.equal(protocol.workflows.v2Publish, `${base}/v2-publish.yml@refs/heads/2.0`);
     assert.equal(protocol.workflows.v2PublishOptional,
       `${base}/v2-publish-optional.yml@refs/heads/2.0`);
+    assert.equal(protocol.workflows.v2PublishSystem,
+      `${base}/v2-publish-system.yml@refs/heads/2.0`);
+    assert.equal(protocol.workflows.v2Promote, `${base}/v2-promote.yml@refs/heads/2.0`);
   });
 
   for (const [role, bucket, prefixes, objects] of [
     ["v2-package-writer", PKG2_BUCKET, ["v2/repositories/"], ["v2/channels/devel.json"]],
     ["v2-optional-writer", PKG2_BUCKET, ["v2/optional/"], []],
-    ["v2-system-writer", PKG2_BUCKET, ["v2/system/"], ["v2/channels/devel.json"]],
+    ["v2-system-writer", PKG2_BUCKET, ["v2/base/", "v2/system/", "v2/releases/"], [
+      "v2/channels/test.json", "v2/channels/test.json.sig", "v2/trust/root.json", "v2/trust/root.json.sig"]],
+    ["v2-promote-writer", PKG2_BUCKET, [], ["v2/channels/devel.json", "v2/channels/devel.json.sig"]],
     ["v2-download-writer", DOWNLOAD_BUCKET, ["v2/releases/devel/"], []],
   ]) {
     it(`issues only the ${role} scope`, async () => {
@@ -1014,10 +1023,30 @@ describe("2.0 publisher identity", () => {
     // The System role accepts its own workflow only; no other role accepts it.
     assert.equal((await request("v2-system-writer", v2For("v2-system-writer"), undefined, v2Env)).status, 200);
     await denied("v2-system-writer", v2Claims(), "the image publish workflow");
-    for (const role of ["v2-package-writer", "v2-optional-writer", "v2-download-writer"]) {
+    for (const role of ["v2-package-writer", "v2-optional-writer", "v2-download-writer", "v2-promote-writer"]) {
       await denied(role, v2Claims({ job_workflow_ref: protocol.workflows.v2PublishSystem }),
         "the System publish workflow");
     }
+    // The promote role accepts a hand dispatch of v2-promote.yml only: not a build call, not another role's file.
+    assert.equal((await request("v2-promote-writer", v2For("v2-promote-writer"), undefined, v2Env)).status, 200);
+    await denied("v2-promote-writer", v2Claims({ job_workflow_ref: protocol.workflows.v2PublishSystem }),
+      "the System publish workflow");
+    await denied("v2-promote-writer", v2Claims(), "the image publish workflow");
+    for (const role of ["v2-package-writer", "v2-optional-writer", "v2-system-writer", "v2-download-writer"]) {
+      await denied(role, v2For("v2-promote-writer"), "the promote workflow");
+    }
+    await denied("v2-promote-writer", v2For("v2-promote-writer", {
+      job_workflow_ref: onMain(protocol.workflows.v2Promote),
+      workflow_ref: onMain(protocol.workflows.v2Promote),
+    }), "promote file from main");
+    await denied("v2-promote-writer", v2For("v2-promote-writer", {
+      job_workflow_sha: "c".repeat(40),
+    }), "other revision of the promote file");
+    await denied("v2-promote-writer", v2For("v2-promote-writer", {
+      workflow_ref: protocol.workflows.v2Build,
+    }), "promote file called by the build");
+    await denied("v2-promote-writer", v2For("v2-promote-writer", { event_name: "schedule" }), "scheduled promotion");
+    await denied("v2-promote-writer", v2For("v2-promote-writer", { environment: "build" }), "wrong environment");
     await denied("v2-system-writer", v2For("v2-system-writer", {
       job_workflow_ref: onMain(protocol.workflows.v2PublishSystem),
     }), "System publish file from main");
@@ -1036,6 +1065,36 @@ describe("2.0 publisher identity", () => {
     await denied("v2-optional-writer", v2For("v2-optional-writer", {
       environment: "build",
     }), "wrong environment");
+  });
+
+  it("keeps the devel channel to the promote role and the test channel and trust root to the release role", async () => {
+    const claims = (role) => v2For(role);
+    const system = protocol.roles["v2-system-writer"];
+    assert.deepEqual(system.prefixPaths(claims("v2-system-writer")), ["v2/base/", "v2/system/", "v2/releases/"]);
+    assert.deepEqual(system.objectPaths(claims("v2-system-writer")), [
+      "v2/channels/test.json", "v2/channels/test.json.sig", "v2/trust/root.json", "v2/trust/root.json.sig"]);
+    assert.equal(system.prefixPaths(claims("v2-system-writer")).some((path) => "v2/channels/".startsWith(path)), false);
+    const promote = protocol.roles["v2-promote-writer"];
+    assert.equal(promote.bucket, "packages2");
+    assert.deepEqual(promote.actions, ["GetObject", "HeadObject", "PutObject"]);
+    assert.deepEqual(promote.paths(claims("v2-promote-writer")), ["v2/channels/devel.json", "v2/channels/devel.json.sig"]);
+    assert.equal(promote.prefixPaths, undefined);
+    assert.equal(promote.pathKind, "object");
+    assert.equal(promote.ttlSeconds, 1800);
+    for (const forbidden of ["ListObjectsV2", "DeleteObjects", "DeleteObject", "CopyObject",
+      "CreateMultipartUpload", "UploadPart", "CompleteMultipartUpload"]) {
+      assert.ok(!promote.actions.includes(forbidden), forbidden);
+      assert.ok(!system.actions.includes(forbidden), forbidden);
+    }
+    // No other 2.0 role can write the devel channel, except the unused package role of the image publisher file.
+    for (const role of ["v2-optional-writer", "v2-system-writer", "v2-download-writer"]) {
+      const definition = protocol.roles[role];
+      const objects = [...(definition.objectPaths?.(claims(role)) ?? []), ...(definition.paths?.(claims(role)) ?? [])];
+      assert.ok(!objects.some((path) => path.startsWith("v2/channels/devel")), role);
+    }
+    const body = await (await request("v2-promote-writer", claims("v2-promote-writer"), undefined, v2Env)).json();
+    const session = decodeSession(body.session_token);
+    assert.deepEqual(session.paths, { prefixPaths: [], objectPaths: ["v2/channels/devel.json", "v2/channels/devel.json.sig"] });
   });
 
   it("limits the Optional role to Get/Head/Put under v2/optional/ in pkg2", async () => {
@@ -1105,6 +1164,10 @@ describe("2.0 publisher identity", () => {
     ];
     for (const role of v2Roles) {
       for (const [label, overrides] of cases) {
+        // A direct dispatch carries no job workflow claim of its own, as for every direct 1.x workflow.
+        if (role === "v2-promote-writer" && label === "no job workflow claim") continue;
+        // The promote file is its own caller, so "dispatched directly" is its normal form.
+        if (role === "v2-promote-writer" && ["publish file dispatched directly"].includes(label)) continue;
         await denied(role, v2For(role, overrides), label);
       }
     }
