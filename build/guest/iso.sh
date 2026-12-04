@@ -1,13 +1,15 @@
 #!/bin/sh
 # Stage iso: install the installer's package list into an empty root exactly as the installer does, make that root the
 # live system, put the repository on it, and write a hybrid ISO (UEFI and BIOS, from CD or written to a USB stick).
-# Usage: iso.sh MEDIA_REPO OUT_ISO WORK PKG_STATIC ABI LABEL PUBLIC_KEY PACKAGE...
+# Usage: iso.sh MEDIA_REPO OUT_ISO WORK PKG_STATIC ABI LABEL PUBLIC_KEY TRUST_DIR PACKAGE...
 #   PUBLIC_KEY verifies the signed repository, here and on the medium; "-" for an unsigned test repository.
+#   TRUST_DIR holds root.pub, root.json and root.json.sig, the trust root of the update channels; the medium carries them
+#   beside the key and the installer copies them to the installed system.
 # The hybrid layout follows release/amd64/mkisoimages.sh of FreeBSD.
 # Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
 set -eu
-media=$1 out=$2 work=$3 pkg=$4 abi=$5 label=$6 key=$7
-shift 7
+media=$1 out=$2 work=$3 pkg=$4 abi=$5 label=$6 key=$7 trust=$8
+shift 8
 export ASSUME_ALWAYS_YES=yes
 root=$work/root
 # Where the installer looks for the key of its medium (Installer\PackageInstaller::MEDIA_KEY). pkg opens a pubkey path on
@@ -15,6 +17,12 @@ root=$work/root
 keypath=/usr/share/keys/freesense/pkg.pub
 mkdir -p "$root/dev" "$root/tmp" "$work/repos" "$work/esp/EFI/BOOT"
 chmod 1777 "$root/tmp"
+# The installed system cannot verify an update channel without these three files: the build fails when one is missing.
+mkdir -p "$root${keypath%/*}"
+for name in root.pub root.json root.json.sig; do
+	[ -s "$trust/$name" ] || { echo "ERROR: the trust root has no $name" >&2; exit 1; }
+	install -m 0644 "$trust/$name" "$root${keypath%/*}/$name"
+done
 verify='signature_type: "none"'
 if [ "$key" != - ]; then
 	mkdir -p "$root${keypath%/*}"

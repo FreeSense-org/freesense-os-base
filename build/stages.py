@@ -29,6 +29,9 @@ import source
 BUILD = Path(__file__).resolve().parent
 GUEST = BUILD / "guest"
 PUBLIC_KEY = BUILD.parent / "keys/freesense-2.0-pkg.pub"
+# The trust root of the update channels, under the names a device reads from /usr/share/keys/freesense (TrustStore).
+TRUST_ROOT = {"root.pub": BUILD.parent / "keys/freesense-2.0-root.pub", "root.json": BUILD.parent / "trust/root.json",
+              "root.json.sig": BUILD.parent / "trust/root.json.sig"}
 LABEL = "FREESENSE_INSTALL"
 # Beside the installer's list: first boot from a datasource and both guest agents (each starts only on its own host).
 CLOUD_PACKAGES = ("FreeSense-cloud-init", "FreeSense-pkg-Qemu-Guest-Agent", "FreeSense-pkg-Open-VM-Tools")
@@ -532,6 +535,17 @@ def optional_snapshot(context, is_signed: bool) -> str | None:
     return digest
 
 
+def trust_directory(target: Path) -> Path:
+    """The three trust root files under the names the device reads, for an image to carry; a missing or empty one is an error."""
+    target.mkdir(parents=True)
+    for name, path in TRUST_ROOT.items():
+        data = path.read_bytes() if path.is_file() else b""
+        if not data or bytes([13]) in data:
+            raise ValueError(f"the trust root file {path.parent.name}/{path.name} is missing, empty or has CRLF line endings")
+        (target / name).write_bytes(data)
+    return target
+
+
 def system_packages(context) -> list[str]:
     """The FreeSense-system package files; the FreeSense-system-set meta package is not one of them."""
     pattern = re.compile(r"FreeSense-system-(?:php\d+-)?[0-9][0-9a-z._]*\.pkg")
@@ -564,7 +578,7 @@ def iso(context) -> None:
     scratch = fresh(context.work / "iso-work")
     tool = pkg_static(context, scratch / "tool")
     run_logged(["sh", GUEST / "iso.sh", repository, target / name, scratch, tool, abi_name(context), LABEL,
-                context.public_key if is_signed else "-", *installer_list(context)],
+                context.public_key if is_signed else "-", trust_directory(scratch / "trust"), *installer_list(context)],
                context.logs / "iso.log", "installer ISO", r"^(build/iso:|ISO-READY|ERROR)")
     remove_tree(scratch)
     digest = source.sha256(target / name)
@@ -667,7 +681,7 @@ def cloud(context) -> None:
     target = fresh(context.out / "cloud")
     tool = pkg_static(context, scratch / "tool")
     run_logged(["sh", GUEST / "cloud.sh", repository, target, scratch, tool, abi_name(context), prefix,
-                context.public_key if is_signed else "-", *(CLOUD_SIZE_GIB[name] for name in CLOUD_FILESYSTEMS),
+                context.public_key if is_signed else "-", trust_directory(scratch / "trust"), *(CLOUD_SIZE_GIB[name] for name in CLOUD_FILESYSTEMS),
                 *installer_list(context), *CLOUD_PACKAGES],
                context.logs / "cloud.log", "cloud images", r"^(build/cloud:|CLOUD-READY|ERROR)")
     packages_installed = (target / "packages.txt").read_text(encoding="utf-8").splitlines()

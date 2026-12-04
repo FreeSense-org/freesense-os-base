@@ -190,6 +190,7 @@ class StageTests(unittest.TestCase):
 
             def run(argv, *_, **__):
                 seen.extend(str(a) for a in argv)
+                self.assertEqual(["root.json", "root.json.sig", "root.pub"], sorted(p.name for p in Path(argv[9]).iterdir()))
                 target = Path(argv[3])
                 for entry in stages.cloud_files(argv[7]):
                     write(target / entry["file"], entry["file"])
@@ -204,8 +205,8 @@ class StageTests(unittest.TestCase):
                 stages.cloud(context)
             self.assertIn("FreeSense-2.0.0.a.1-amd64", seen)
             self.assertEqual("-", seen[8], "an unsigned build puts no repository key in the image")
-            self.assertEqual(["16", "32"], seen[9:11], "UFS 16 GiB and ZFS 32 GiB, as 1.2")
-            self.assertEqual(["FreeSense-system", *stages.CLOUD_PACKAGES], seen[11:])
+            self.assertEqual(["16", "32"], seen[10:12], "UFS 16 GiB and ZFS 32 GiB, as 1.2")
+            self.assertEqual(["FreeSense-system", *stages.CLOUD_PACKAGES], seen[12:])
             record = json.loads((context.out / "cloud.json").read_text())
             self.assertEqual(6, len(record["files"]))
             self.assertEqual({("ufs", 16), ("zfs", 32)}, {(e["filesystem"], e["virtual_size_gib"]) for e in record["files"]})
@@ -246,6 +247,24 @@ class StageTests(unittest.TestCase):
 
 
 class ImageRootTests(unittest.TestCase):
+    def test_the_images_carry_the_trust_root_and_the_build_fails_without_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = stages.trust_directory(Path(tmp) / "trust")
+            self.assertEqual({"root.pub": COMPONENT / "keys/freesense-2.0-root.pub", "root.json": COMPONENT / "trust/root.json",
+                              "root.json.sig": COMPONENT / "trust/root.json.sig"}, stages.TRUST_ROOT)
+            for name, source_file in stages.TRUST_ROOT.items():
+                self.assertEqual(source_file.read_bytes(), (folder / name).read_bytes(), name)
+            for name in ("root.json", "root.json.sig"):
+                broken = dict(stages.TRUST_ROOT)
+                broken[name] = Path(tmp) / "missing"
+                with unittest.mock.patch.object(stages, "TRUST_ROOT", broken), self.assertRaisesRegex(ValueError, "missing, empty"):
+                    stages.trust_directory(Path(tmp) / f"again-{name}")
+        for script in ("iso.sh", "cloud.sh"):
+            text = (BUILD / "guest" / script).read_text(encoding="utf-8")
+            self.assertIn("for name in root.pub root.json root.json.sig; do", text, script)
+            self.assertIn('install -m 0644 "$trust/$name"', text, script)
+            self.assertIn('[ -s "$trust/$name" ]', text, script)
+
     def test_clearing_the_root_keeps_the_directories_of_the_packages(self):
         # Without /var/tmp/nginx the WebUI of an image never started.
         script = (BUILD / "guest/cloud.sh").read_text(encoding="utf-8")

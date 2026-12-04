@@ -2,14 +2,15 @@
 # Stage cloud: install the appliance and the cloud packages into an empty root exactly as the installer does, clear
 # everything that belongs to one machine, and write it to a BIOS and UEFI disk, UFS and ZFS, as raw, qcow2 and VMDK,
 # each compressed. The boot files and the disk commands come from the installed System (Installer\CloudImage).
-# Usage: cloud.sh REPO OUT WORK PKG_STATIC ABI PREFIX PUBLIC_KEY UFS_GIB ZFS_GIB PACKAGE...
+# Usage: cloud.sh REPO OUT WORK PKG_STATIC ABI PREFIX PUBLIC_KEY TRUST_DIR UFS_GIB ZFS_GIB PACKAGE...
 #   REPO has the three layer repositories base/, system/ and optional/, each with its packages in All/ (their catalogues
-#   are made here). PUBLIC_KEY is the key a signed build verifies later repositories with, "-" for none. UFS_GIB and ZFS_GIB are the virtual disk sizes; the raw files stay sparse. The images
+#   are made here). PUBLIC_KEY is the key a signed build verifies later repositories with, "-" for none. TRUST_DIR holds root.pub, root.json and
+#   root.json.sig (the trust root of the update channels), installed beside the key. UFS_GIB and ZFS_GIB are the virtual disk sizes; the raw files stay sparse. The images
 #   are PREFIX-<ufs|zfs>.<raw|qcow2|vmdk>.xz in OUT.
 # Copyright (c) 2026 The FreeSense Project. SPDX-License-Identifier: Apache-2.0
 set -eu
-repo=$1 out=$2 work=$3 pkg=$4 abi=$5 prefix=$6 key=$7 ufs_gib=$8 zfs_gib=$9
-shift 9
+repo=$1 out=$2 work=$3 pkg=$4 abi=$5 prefix=$6 key=$7 trust=$8 ufs_gib=$9 zfs_gib=${10}
+shift 10
 export ASSUME_ALWAYS_YES=yes
 root=$work/root mnt=$work/mnt images=$work/images
 keypath=/usr/share/keys/freesense/pkg.pub
@@ -68,8 +69,13 @@ chroot "$root" /sbin/ldconfig /lib /usr/lib /usr/local/lib
 chroot "$root" /usr/local/bin/python3.12 -c 'import yaml, cloudinit.sources, cloudinit.stages' ||
 	die "cloud-init does not load on the image's Python"
 pw -R "$root" lock root
+mkdir -p "$root${keypath%/*}"
+for name in root.pub root.json root.json.sig; do
+	[ -s "$trust/$name" ] || die "the trust root has no $name"
+	install -m 0644 "$trust/$name" "$root${keypath%/*}/$name"
+	[ -s "$root${keypath%/*}/$name" ] || die "the image has no ${keypath%/*}/$name"
+done
 if [ "$key" != - ]; then
-	mkdir -p "$root${keypath%/*}"
 	install -m 0644 "$key" "$root$keypath"
 fi
 if [ -n "${FREESENSE_PKG2_SNAPSHOT:-}" ]; then
