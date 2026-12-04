@@ -389,8 +389,10 @@ jobs:
         with:
           name: repository-unsigned
           path: |
+            ${{ env.FREESENSE2_HOME }}/work/out/repo
             ${{ env.FREESENSE2_HOME }}/work/out/repo-base
             ${{ env.FREESENSE2_HOME }}/work/out/repo-system
+            ${{ env.FREESENSE2_HOME }}/work/out/repo.json
             ${{ env.FREESENSE2_HOME }}/work/out/repo-base.json
             ${{ env.FREESENSE2_HOME }}/work/out/repo-system.json
           if-no-files-found: error
@@ -514,6 +516,8 @@ jobs:
           test -s "${key}"
           echo "FREESENSE_SIGNING_KEY_FILE=${key}" >> "${GITHUB_ENV}"
           build/sign-repo "${PWD}/repository/repo-base" "${key}" "${PWD}/keys/freesense-2.0-pkg.pub"
+          # The installer medium carries pkg itself, like the Base layer.
+          build/sign-repo "${PWD}/repository/repo" "${key}" "${PWD}/keys/freesense-2.0-pkg.pub"
           pkg=(repository/repo-base/All/pkg-[0-9]*.pkg)
           [[ "${#pkg[@]}" == 1 && -f "${pkg[0]}" ]]
           build/sign-repo --pkg "${pkg[0]}" "${PWD}/repository/repo-system" "${key}" "${PWD}/keys/freesense-2.0-pkg.pub"
@@ -588,6 +592,7 @@ jobs:
         with:
           name: repository-signed
           path: |
+            repository/repo
             repository/repo-base
             repository/repo-system
           retention-days: 1
