@@ -72,7 +72,8 @@ def preflight(directory: Path, need_gib: int) -> None:
 
 
 def image(lock: dict, cache: Path) -> Path:
-    """The pinned builder image, unpacked. FREESENSE_BUILDER_IMAGE names a local copy of the .qcow2.xz."""
+    """The pinned builder image, unpacked. FREESENSE_BUILDER_IMAGE names a local copy of the .qcow2.xz; otherwise lock.json
+    builder_image.mirror (our R2) and then builder_image.url are tried."""
     entry = lock["builder_image"]
     cache.mkdir(parents=True, exist_ok=True)
     unpacked = cache / f"{entry['sha256']}.qcow2"
@@ -84,8 +85,10 @@ def image(lock: dict, cache: Path) -> Path:
         if source.sha256(packed) != entry["sha256"]:
             raise ValueError(f"{packed} does not have the sha256 of the pinned builder image")
     else:
-        print(f"  downloading the pinned builder image {entry['file']}", flush=True)
-        packed = source.fetch_file(cache / entry["file"], [entry["url"]], entry["sha256"], None)
+        print(f"  getting the pinned builder image {entry['file']}", flush=True)
+        # Our mirror first (FreeBSD removes old snapshots), then FreeBSD; either copy must have the pinned checksum.
+        packed = source.fetch_file(cache / entry["file"], [*([entry["mirror"]] if entry.get("mirror") else []), entry["url"]],
+                                   entry["sha256"], None)
     partial = unpacked.with_suffix(".part")
     with lzma.open(packed) as stream, partial.open("wb") as target:
         shutil.copyfileobj(stream, target, 1 << 20)

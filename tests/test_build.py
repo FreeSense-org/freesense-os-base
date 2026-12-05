@@ -48,7 +48,8 @@ class LockTests(unittest.TestCase):
         for local in LOCK["tree_files"]["add"].values():
             self.assertTrue((COMPONENT / local).is_file(), local)
         official = LOCK["freebsd_base"]
-        self.assertEqual((official["sha256"], official["version"]), (BASE["pkgbase_sha256"], BASE["version"]))
+        self.assertEqual((official["catalogue_sha256"], official["set"]), (BASE["base_catalogue_sha256"], BASE["set"]))
+        self.assertEqual(f"16.snap{official['set']}", official["version"])
         for name, spec in official["replace"].items():
             self.assertIn(name, BASE["packages"])
             self.assertTrue(set(spec) <= {"files", "remove", "wiring", "programs", "unprivileged"}, name)

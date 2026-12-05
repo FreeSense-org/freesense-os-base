@@ -32,8 +32,8 @@ stage are in out/logs.
 --sign-key FILE signs the three repositories of the repo stage (build/sign-repo); without it they stay as they are.
 --public-key FILE is the key a signed repository is verified with (default keys/freesense-2.0-pkg.pub).
 --mirror DIR may hold freebsd-src.git, freebsd-ports.git, intel-ipsec-mb.git, packagesite.pkg, distfiles and packages.
-For an expired FreeBSD pkgbase snapshot, place the original archive at the top level of DIR under the filename from
-lock.json freebsd_base.url. The base stage verifies freebsd_base.sha256 before extracting any packages.
+The base packages come from the pinned set (lock.json freebsd_base.set, see build/pinset.py): our R2 mirror first, then
+pkg.freebsd.org base_weekly, each file checked against the pinned catalogue; files placed in DIR under their own names are used first.
 Environment: FREESENSE_BUILD_ID (X.Y.Z-dev.YYYYMMDD.N, names packages and ISO), FREESENSE_JOBS, FREESENSE_VM_CPUS,
 FREESENSE_VM_MEMORY_MB, FREESENSE_VM_PROFILE (runner: 4 CPUs, 12 GiB, as a GitHub-hosted runner), FREESENSE_VM_TIMEOUT, FREESENSE_MIN_FREE_GIB, FREESENSE_BUILDER_IMAGE (local .qcow2.xz), FREESENSE_VM_DISK (a .qcow2 kept between runs, with the
 obj tree; persistent machines only).
@@ -287,7 +287,7 @@ def check(context: Context) -> None:
 
     def package_set():
         base = json.loads((BUILD / "base-provides.json").read_text(encoding="utf-8"))
-        if (base["freebsd_commit"], base["pkgbase_sha256"]) != (pin["commit"], official["sha256"]):
+        if (base["freebsd_commit"], base["base_catalogue_sha256"]) != (pin["commit"], official["catalogue_sha256"]):
             raise ValueError("base-provides.json was recorded for another pin; run record_base.py on the pinned repository")
         for name, directory in lock["php"]["built_extensions"].items():
             if not (WORKSPACE / directory).is_dir():

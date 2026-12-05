@@ -23,6 +23,7 @@ import time
 
 import layers
 import packages
+import pinset
 import repack
 import source
 
@@ -208,22 +209,38 @@ def pristine_file(context, path: str) -> bytes:
     return result.stdout
 
 
-def official_packages(context, directory: Path) -> dict[str, Path]:
-    """The official packages this build takes, from the pinned repository tar."""
+def base_catalogue(context) -> list[dict]:
+    """The catalogue of the pinned base set: our mirror's copy first, then FreeBSD's, whichever has the pinned checksum."""
     entry = context.lock["freebsd_base"]
-    url = entry["url"]
-    # Not in cache/distfiles: that travels with the results, and this is 1 GB.
-    archive = source.fetch_file(context.cache / "pkgbase" / url.rsplit("/", 1)[1], [url], entry["sha256"], context.mirror)
+    path = source.fetch_file(context.cache / "pkgbase" / entry["set"] / "packagesite.pkg",
+                             pinset.urls(entry, "packagesite.pkg"), entry["catalogue_sha256"], None)
+    return pinset.read(path, entry)
+
+
+def official_packages(context, directory: Path) -> dict[str, Path]:
+    """The official base packages this build takes: each file from the pinned set (our mirror, then FreeBSD), checked against
+    the checksum in the pinned catalogue."""
+    entry = context.lock["freebsd_base"]
+    wanted = {row["name"]: row for row in base_catalogue(context)}
     names = record(context, "check")["base_packages"]
-    members = [f"./{entry['directory']}/{name}-{entry['version']}.pkg" for name in names]
-    subprocess.run(["tar", "-xf", str(archive), "-C", str(fresh(directory)), *members], check=True)
-    return {name: directory / member for name, member in zip(names, members)}
+    fresh(directory)
+    found = {}
+    for name in names:
+        if name not in wanted:
+            raise ValueError(f"{name} is not in the pinned base set {entry['set']}")
+        row = wanted[name]
+        path = pinset.package_path(row)
+        # Not in cache/distfiles: that travels with the results.
+        cached = cached_package(context.cache / "pkgbase" / entry["set"], path.rsplit("/", 1)[1], row["sum"])
+        source.fetch_file(cached, pinset.urls(entry, path), row["sum"], context.mirror)
+        found[name] = link(cached, directory / cached.name) or directory / cached.name
+    return found
 
 
 def base(context) -> None:
     require_builder(context)
     entry = context.lock["freebsd_base"]
-    print(f"  official base: {len(record(context, 'check')['base_packages'])} packages of {entry['version']}", flush=True)
+    print(f"  official base: {len(record(context, 'check')['base_packages'])} packages of set {entry['set']}", flush=True)
     official = official_packages(context, context.work / "pkgbase")
     context.ensure_source()
     source.fetch_commit(context.freebsd, context.lock["freebsd_source"]["url"], context.lock["freebsd_source"]["commit"], context.mirror)
@@ -249,7 +266,7 @@ def base(context) -> None:
         repack.repack(package, replace[name], context.work / "src", lambda path: pristine_file(context, path), compiled,
                       version, work, target)
     remove_tree(work)
-    write_record(context, "base", {"version": version, "official": entry["version"], "pkgbase_sha256": entry["sha256"],
+    write_record(context, "base", {"version": version, "official": entry["version"], "base_catalogue_sha256": entry["catalogue_sha256"],
                                    "replaced": sorted(replace), "kernel": kernel[0].name, "packages": listing(target)})
     print(f"    {len(official)} official packages ({len(replace)} repacked), kernel {kernel[0].name}", flush=True)
 
@@ -588,7 +605,7 @@ def iso(context) -> None:
                 "repository_key_sha256": source.sha256(context.public_key) if is_signed else None,
                 "inputs": {"freebsd_commit": context.lock["freebsd_source"]["commit"],
                            "ports_commit": context.lock["ports_source"]["commit"],
-                           "pkgbase_sha256": context.lock["freebsd_base"]["sha256"],
+                           "base_catalogue_sha256": context.lock["freebsd_base"]["catalogue_sha256"],
                            "builder_image_sha256": context.lock["builder_image"]["sha256"]},
                 "source": record(context, "source"), "base": {k: record(context, "base")[k] for k in
                                                                 ("version", "official", "replaced", "kernel")},
@@ -699,7 +716,7 @@ def cloud(context) -> None:
                 "repository_signed": is_signed, "pkg2_optional_snapshot": snapshot, "installed_packages": packages_installed,
                 "inputs": {"freebsd_commit": context.lock["freebsd_source"]["commit"],
                            "ports_commit": context.lock["ports_source"]["commit"],
-                           "pkgbase_sha256": context.lock["freebsd_base"]["sha256"],
+                           "base_catalogue_sha256": context.lock["freebsd_base"]["catalogue_sha256"],
                            "builder_image_sha256": context.lock["builder_image"]["sha256"]},
                 "freesense": record(context, "freesense")["packages"], "layers": record(context, "repo")["layers"],
                 "optional": record(context, "optional")["built"], "builder_packages": context.builder_packages()}

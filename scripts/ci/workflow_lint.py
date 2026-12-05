@@ -65,6 +65,7 @@ OPTIONAL_PUBLISH_WORKFLOW = "v2-publish-optional.yml"
 SYSTEM_PUBLISH_WORKFLOW = "v2-publish-system.yml"
 PROMOTE_WORKFLOW = "v2-promote.yml"
 WEEKLY_WORKFLOW = "v2-weekly.yml"
+PIN_WORKFLOW = "v2-pin.yml"
 PUBLISH_WORKFLOWS = (PUBLISH_WORKFLOW, OPTIONAL_PUBLISH_WORKFLOW, SYSTEM_PUBLISH_WORKFLOW)
 # Only v2-promote.yml may move the devel channel: no other workflow names it, the promote mode or its broker role.
 DEVEL_ONLY = re.compile(r"--promote\b|--channel\b|v2-promote-writer|channels/devel|v2-promote\.yml", re.IGNORECASE)
@@ -316,6 +317,41 @@ def promote_exception(lines: list[str]) -> tuple[set[int], list[str]]:
     return {environment[0], token[0]}, []
 
 
+def pin_exception(lines: list[str]) -> tuple[set[int], list[str]]:
+    """The lines of v2-pin.yml that may name the environment and the OIDC token (the job `mirror` only), and what is wrong with it.
+    The workflow mirrors FreeBSD's base packages into our R2, opens an issue and pushes, tags and builds nothing."""
+    job = job_range(lines, "mirror")
+    body = [lines[number].rstrip() for number in job]
+    environment = [number for number in job if lines[number].rstrip() == PUBLISH_ENVIRONMENT]
+    token = [number for number in job if lines[number].rstrip() == PUBLISH_TOKEN]
+    problems = []
+    if triggers(lines) != ["workflow_dispatch"]:
+        problems.append("the pin renewal is started by workflow_dispatch only (the schedule lives in the stub on main)")
+    jobs = lines[next((n for n, line in enumerate(lines) if line.rstrip() == "jobs:"), len(lines)) + 1:]
+    if [line.rstrip() for line in jobs if re.match(r"^  \S", line)] != ["  check:", "  mirror:", "  propose:"]:
+        problems.append("the pin renewal has the jobs check, mirror and propose")
+    for name in ("check", "mirror", "propose"):
+        if not any(lines[number].startswith("    if:") and "github.ref == 'refs/heads/2.0'" in lines[number] for number in job_range(lines, name)):
+            problems.append(f"the pin job {name} runs only for the 2.0 branch")
+    for wanted in ("    runs-on: ubuntu-24.04", "      contents: read"):
+        if wanted not in body:
+            problems.append(f"the mirror job needs the line: {wanted.strip()}")
+    if len(environment) != 1 or len(token) != 1:
+        problems.append("the mirror job names its environment once and its token once")
+    text = chr(10).join(lines)
+    if text.count("pin_mirror.py mirror") != 1 or re.search(r"\bgh\s+(workflow|release|pr|api)\b|\bgit\s+(push|tag)\b|v2-build", text):
+        problems.append("the pin renewal only runs pin_mirror.py, opens an issue and starts no build")
+    for number in job:
+        action = re.match(r"^\s*(?:- )?uses\s*:\s*(\S+)", lines[number])
+        if action and not action[1].startswith("actions/checkout@"):
+            problems.append(f"the mirror job uses only checkout, not {action[1]}")
+        if re.match(r"^\s+[a-z-]+\s*:\s*write", lines[number]) and lines[number].rstrip() != PUBLISH_TOKEN:
+            problems.append("the mirror job has no other write permission")
+    if problems:
+        return set(), [f"{job.start + 1}: {problem}" for problem in problems]
+    return {environment[0], token[0]}, []
+
+
 def weekly_problems(lines: list[str]) -> list[str]:
     """What is wrong with v2-weekly.yml: dispatch only, the 2.0 branch, starts only v2-build.yml with security=true."""
     found = []
@@ -337,13 +373,14 @@ def weekly_problems(lines: list[str]) -> list[str]:
 
 
 def lint(text: str, dispatcher: bool = False, build: bool = False, publish: bool = False, promote: bool = False,
-         weekly: bool = False) -> list[str]:
+         weekly: bool = False, pin: bool = False) -> list[str]:
     lines = code_lines(text)
     allowed_lines, found = signing_exception(lines) if build else (set(), [])
     runner_lines, problems = runner_exception(lines) if build else (set(), [])
     allowed_lines, found = allowed_lines | runner_lines, found + problems
     publishing, problems = (call_exception(lines) if build else publish_exception(lines) if publish
-                            else promote_exception(lines) if promote else (set(), []))
+                            else promote_exception(lines) if promote
+                            else pin_exception(lines) if pin else (set(), []))
     if build:
         problems += input_defaults(lines)
         for variant in ({"optional": True}, {"system": True}):
@@ -365,7 +402,7 @@ def lint(text: str, dispatcher: bool = False, build: bool = False, publish: bool
             found.append(f"{number}: runs-on must name a GitHub-hosted ubuntu label")
     if not any(re.match(r"^permissions\s*:", line) for line in lines):
         found.append("1: set the workflow's permissions")
-    allowed = WRITABLE | ({"actions"} if dispatcher or weekly else set()) | ({"issues"} if weekly else set())
+    allowed = WRITABLE | ({"actions"} if dispatcher or weekly else set()) | ({"issues"} if weekly or pin else set())
     for number, _, header, body in blocks(lines, "permissions"):
         if "write-all" in header or "read-all" in header:
             found.append(f"{number + 1}: name each permission")
@@ -419,7 +456,7 @@ def main() -> int:
     failures = 0
     for file in files:
         for problem in lint(file.read_text(encoding="utf-8"), file.resolve() in dispatchers, file.name == SIGNING_WORKFLOW,
-                            file.name in PUBLISH_WORKFLOWS, file.name == PROMOTE_WORKFLOW, file.name == WEEKLY_WORKFLOW):
+                            file.name in PUBLISH_WORKFLOWS, file.name == PROMOTE_WORKFLOW, file.name == WEEKLY_WORKFLOW, file.name == PIN_WORKFLOW):
             print(f"{file.as_posix()}:{problem}")
             failures += 1
     print(f"{len(files)} workflows, {failures} problem(s)")

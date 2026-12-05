@@ -1,8 +1,8 @@
 {
- "comment": "Written by record_base.py from the pinned official pkgbase repository (lock.json freebsd_base).",
- "freebsd_commit": "611046b15dbb92226c346cfbd61dffb4b402b4f6",
- "pkgbase_sha256": "5e478ac49ec1289eb536c51cb26967eb335d3de6927ab17f8d1dca0034694ed5",
- "version": "16.snap20261116230050",
+ "comment": "Written by record_base.py from the pinned base package set (lock.json freebsd_base).",
+ "freebsd_commit": "a6020486cc0ce00336c65571effe4c6d6b280817",
+ "base_catalogue_sha256": "63f12c181ca0b96836c4c542152cc296b3dfc9bb20f73fd099977cd947cfc2b7",
+ "set": "20261129114322",
  "packages": {
   "FreeBSD-acct": {
    "deps": [],
@@ -592,6 +592,7 @@
    "deps": [],
    "shlibs_required": [
     "libc.so.7",
+    "libcrypto.so.35",
     "libgeom.so.5",
     "libxo.so.0"
    ],
@@ -928,7 +929,22 @@
    "shlibs_required": [],
    "shlibs_provided": []
   },
+  "FreeBSD-kernel-generic-mmccam": {
+   "deps": [],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-kernel-generic-nodebug": {
+   "deps": [],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
   "FreeBSD-kernel-man": {
+   "deps": [],
+   "shlibs_required": [],
+   "shlibs_provided": []
+  },
+  "FreeBSD-kernel-minimal": {
    "deps": [],
    "shlibs_required": [],
    "shlibs_provided": []
@@ -1753,6 +1769,7 @@
     "libc.so.7",
     "libcrypto.so.35",
     "libfetch.so.6",
+    "libjail.so.1",
     "libmd.so.7",
     "libprivateucl.so.1",
     "libssl.so.35",
@@ -2106,7 +2123,10 @@
   },
   "FreeBSD-set-kernels": {
    "deps": [
-    "FreeBSD-kernel-generic"
+    "FreeBSD-kernel-generic",
+    "FreeBSD-kernel-generic-mmccam",
+    "FreeBSD-kernel-generic-nodebug",
+    "FreeBSD-kernel-minimal"
    ],
    "shlibs_required": [],
    "shlibs_provided": []

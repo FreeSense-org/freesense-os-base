@@ -49,7 +49,8 @@ class WorkflowRules(unittest.TestCase):
             self.assertEqual([], workflow_lint.lint(path.read_text(encoding="utf-8"), build=path.name == "v2-build.yml",
                                                     publish=path.name in workflow_lint.PUBLISH_WORKFLOWS,
                                                     promote=path.name == workflow_lint.PROMOTE_WORKFLOW,
-                                                    weekly=path.name == workflow_lint.WEEKLY_WORKFLOW), path.name)
+                                                    weekly=path.name == workflow_lint.WEEKLY_WORKFLOW,
+                                                    pin=path.name == workflow_lint.PIN_WORKFLOW), path.name)
 
     def test_publication_and_credentials_are_refused(self):
         self.assertEqual([], workflow_lint.lint(CLEAN))
@@ -400,11 +401,11 @@ class Stages(unittest.TestCase):
 
     def test_pin_report_changes_nothing(self):
         lock = {"freebsd_source": {"url": "u", "commit": "a" * 40}, "builder_image": {"url": "https://example.test/image"},
-                "freebsd_base": {"url": "https://example.test/pkgbase.tar"}}
+                "freebsd_base": {"repository": "https://example.test/base_weekly"}}
         lines = pin_report.report(lock, head=lambda url: "b" * 40, available=lambda url: url.endswith("/image"))
         self.assertIn("newer", "\n".join(lines))
         self.assertIn("| builder image | image | reachable |", lines)
-        self.assertIn("| FreeBSD pkgbase archive | pkgbase.tar | unreachable: check the upstream or the local mirror |", lines)
+        self.assertIn("| FreeBSD base package catalogue | packagesite.pkg | unreachable: check the upstream or the local mirror |", lines)
 
 
 if __name__ == "__main__":

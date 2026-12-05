@@ -67,27 +67,31 @@ def fetch_commit(repository: Path, url: str, commit: str, mirror: Path | None) -
 
 
 def fetch_file(destination: Path, urls: list[str], digest: str, mirror: Path | None) -> Path:
-    """A checksummed download. A file with another checksum is an error, never silently replaced."""
+    """A checksummed download. Each place is tried in turn (a local mirror directory, then the URLs in order) and a copy with
+    another checksum counts as a failed place; a file already in the cache with another checksum is an error, never replaced."""
     if not destination.is_file():
         destination.parent.mkdir(parents=True, exist_ok=True)
         partial = destination.with_name(destination.name + ".part")
-        if mirror and (mirror / destination.name).is_file():
-            shutil.copyfile(mirror / destination.name, partial)
-        else:
-            failures = []
-            for url in urls:
-                try:
-                    with urllib.request.urlopen(url, timeout=60) as response, partial.open("wb") as stream:
+        failures = []
+        places = ([str(mirror / destination.name)] if mirror and (mirror / destination.name).is_file() else []) + list(urls)
+        for place in places:
+            try:
+                if place.startswith(("https://", "http://")):
+                    request = urllib.request.Request(place, headers={"User-Agent": "freesense-build"})
+                    with urllib.request.urlopen(request, timeout=60) as response, partial.open("wb") as stream:
                         shutil.copyfileobj(response, stream)
-                    break
-                except OSError as error:
-                    failures.append(f"{url}: {error}")
-            else:
-                raise ValueError(f"could not download {destination.name}: {'; '.join(failures)}")
-        got = checksum(partial, digest)
-        if got != digest:
+                else:
+                    shutil.copyfile(place, partial)
+            except OSError as error:
+                failures.append(f"{place}: {error}")
+                continue
+            got = checksum(partial, digest)
+            if got == digest:
+                break
+            failures.append(f"{place}: checksum {got}, the lock says {digest}")
             partial.unlink()
-            raise ValueError(f"{destination.name} has checksum {got}, the lock says {digest}")
+        else:
+            raise ValueError(f"could not get {destination.name}: {'; '.join(failures)}")
         partial.replace(destination)
     elif checksum(destination, digest) != digest:
         raise ValueError(f"{destination} does not match the checksum in the lock; delete it to fetch it again")

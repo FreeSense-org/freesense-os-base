@@ -8,14 +8,16 @@
 	},
 	"freebsd_source": {
 		"url": "https://github.com/freebsd/freebsd-src.git",
-		"commit": "611046b15dbb92226c346cfbd61dffb4b402b4f6",
-		"osversion": 1600031
+		"commit": "a6020486cc0ce00336c65571effe4c6d6b280817",
+		"osversion": 1600032
 	},
 	"freebsd_base": {
-		"url": "https://download.freebsd.org/snapshots/PKGBASE-REPOS/16.0-CURRENT/amd64/20261117/FreeBSD-16.0-CURRENT-amd64-pkgbase-repo-20261117-611046b15dbb-291235.tar",
-		"sha256": "5e478ac49ec1289eb536c51cb26967eb335d3de6927ab17f8d1dca0034694ed5",
-		"directory": "FreeBSD:16:amd64/16.snap20261116230050",
-		"version": "16.snap20261116230050",
+		"repository": "https://pkg.freebsd.org/FreeBSD:16:amd64/base_weekly",
+		"mirror": "https://pkg2.freesense.org/pin/freebsd-16-amd64",
+		"set": "20261129114322",
+		"version": "16.snap20261129114322",
+		"catalogue_sha256": "63f12c181ca0b96836c4c542152cc296b3dfc9bb20f73fd099977cd947cfc2b7",
+		"key_sha256": "b0170035af3acc5f3f3ae1859dc717101b4e6c1d0a794ad554928ca0cbb2f438",
 		"kernel_config": "FREESENSE",
 		"kernel_package": "FreeBSD-kernel-freesense",
 		"replace": {
@@ -68,7 +70,8 @@
 	"builder_image": {
 		"file": "FreeBSD-16.0-CURRENT-amd64-BASIC-CLOUDINIT-20261117-611046b15dbb-291235-ufs.qcow2.xz",
 		"url": "https://download.freebsd.org/snapshots/VM-IMAGES/16.0-CURRENT/amd64/20261117/FreeBSD-16.0-CURRENT-amd64-BASIC-CLOUDINIT-20261117-611046b15dbb-291235-ufs.qcow2.xz",
-		"sha256": "3a117c0640f126f4a34476f1bf4c7756eef3ecf3764c7f008ddc47c64adf69a0"
+		"sha256": "3a117c0640f126f4a34476f1bf4c7756eef3ecf3764c7f008ddc47c64adf69a0",
+		"mirror": "https://pkg2.freesense.org/pin/freebsd-16-amd64/builder-image/3a117c0640f126f4a34476f1bf4c7756eef3ecf3764c7f008ddc47c64adf69a0/FreeBSD-16.0-CURRENT-amd64-BASIC-CLOUDINIT-20261117-611046b15dbb-291235-ufs.qcow2.xz"
 	},
 	"kernel_contrib": {
 		"intel-ipsec-mb": {

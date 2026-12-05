@@ -49,9 +49,8 @@ def release_id(value: str | None) -> tuple[str, str, str]:
 
 
 def snapshot(lock: dict) -> str:
-    """20261117 from .../16.0-CURRENT/amd64/20261117/..., else from the version 16.snap20261116230050."""
-    entry = lock["freebsd_base"]
-    found = re.search(r"/amd64/(\d{8})/", entry["url"]) or re.search(r"snap(\d{8})", entry["version"])
+    """20261129 from the base set 20261129114322."""
+    found = re.fullmatch(r"([0-9]{8})[0-9]{6}", lock["freebsd_base"]["set"])
     if not found:
         raise ValueError("no FreeBSD snapshot date in lock.json freebsd_base")
     return found[1]
