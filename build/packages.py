@@ -92,6 +92,12 @@ def with_custom_ports(ours: dict, wanted: list, custom: dict) -> tuple[dict, lis
     return ours, wanted
 
 
+def with_optional_support(wanted: list, support: dict) -> list:
+    """Base packages the Base layer carries for the Optional Packages (an Optional package cannot add base packages to an
+    installed system): asked for like any other, so the layer and the image closure include them and what they need."""
+    return wanted + [(name, "optional_support", "", "", "") for name in sorted(support)]
+
+
 def repository_conf(url: str) -> str:
     return f'Locked: {{ url: "{url}", signature_type: "fingerprints", fingerprints: "/usr/share/keys/pkg", enabled: yes }}\n'
 

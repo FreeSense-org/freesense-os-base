@@ -135,6 +135,13 @@ class NameTests(unittest.TestCase):
             names = [name for name, *_ in packages.by_origin(wanted, ours, {"FreeSense-system": {"origin": "security/FreeSense-system"}})]
             self.assertEqual(["freesense-y", "z-bin", "FreeSense-system", "z-bin", "overlay"], names)
 
+    def test_optional_support_base_packages_are_asked_for_by_the_system(self):
+        support = LOCK["freebsd_base"]["optional_support"]
+        self.assertEqual(["FreeBSD-libmilter", "FreeBSD-netmap"], sorted(support))
+        self.assertTrue(all(name in BASE["packages"] for name in support))
+        wanted = packages.with_optional_support([("kea", "x", "", "", "")], support)
+        self.assertEqual([("kea", "x", "", "", ""), ("FreeBSD-libmilter", "optional_support", "", "", ""), ("FreeBSD-netmap", "optional_support", "", "", "")], wanted)
+
     def test_version_order(self):
         ordered = ["1.0rc1", "1.0", "1.0_1", "1.0.1", "1.2", "1.10", "0.1,1"]
         self.assertEqual(ordered, sorted(ordered, key=packages.version_key))

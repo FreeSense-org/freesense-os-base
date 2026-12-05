@@ -299,6 +299,7 @@ def check(context: Context) -> None:
         if unlayered := layers.port_problems(list(ours), layers.load()):
             raise ValueError("\n".join(unlayered))
         ours, wanted = packages.with_custom_ports(ours, wanted, lock["custom_ports"])
+        wanted = packages.with_optional_support(wanted, official["optional_support"])
         ours[official["kernel_package"]] = "stage base"
         result = packages.resolve(ours, wanted, packages.read_catalogue(text.decode("utf-8")), lock, base)
         context.out.mkdir(parents=True, exist_ok=True)

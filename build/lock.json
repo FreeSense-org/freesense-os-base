@@ -59,6 +59,10 @@
 			"tests/": "the FreeBSD test suite",
 			"usr.sbin/bsdinstall/": "2.0 installs with freesense-install",
 			"share/man/": "no manual pages for our changes"
+		},
+		"optional_support": {
+			"FreeBSD-libmilter": "ClamAV, which WebGateway-AV needs, links libmilter",
+			"FreeBSD-netmap": "Suricata links libnetmap"
 		}
 	},
 	"builder_image": {
