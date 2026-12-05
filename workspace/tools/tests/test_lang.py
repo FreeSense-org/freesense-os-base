@@ -159,7 +159,7 @@ throw new RuntimeException('Internal failure.');
         self.assertEqual("fleet", lang.target_owner(lacking["Another {name} one."]))
         self.assertEqual("core", lang.target_owner({("fleet", "a.js"), ("bind", "b.js")}))
         # Names of placeholders do not matter, only the shape of the sentence.
-        sample = next(key for key in lang.language_keys("de_DE") if "{" in key)
+        sample = min(key for key in lang.owner_keys("de_DE")["core"] if "{" in key)
         renamed = lang.PLACEHOLDER.sub("{other_name}", sample)
         self.assertEqual({}, lang.missing_texts("de_DE", {renamed: {("core", "A.php")}}))
 

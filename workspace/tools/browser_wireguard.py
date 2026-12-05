@@ -35,7 +35,7 @@ def exercise_wireguard(page, origin, credential, container, docker, evidence=Non
     def submit(label, route, expected=200):
         with page.expect_response(lambda response: response.url == endpoint + route and response.request.method == "PUT") as result:
             page.get_by_role("button", name=label, exact=True).click()
-        assert result.value.status == expected, result.value.status
+        assert result.value.status == expected, (result.value.status, result.value.text())
         if expected == 200:
             expect(page.locator("#feedback")).to_contain_text("Changes saved.")
         return result.value

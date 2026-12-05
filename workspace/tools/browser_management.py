@@ -190,7 +190,7 @@ def config(secret):
 
 def start(name, system, optional):
     return docker("run", "-d", "--rm", "--pull=never", "--network", "none", "--name", name,
-           "--tmpfs", "/check:rw,nosuid,nodev,mode=0700,size=16m",
+           "--tmpfs", "/check:rw,nosuid,nodev,mode=0700,size=64m",
            "--tmpfs", "/tftpboot:rw,noexec,nosuid,nodev,mode=0755,size=1m",
            "-e", "FREESENSE_CONFIG_DIR=/check/config",
            "-v", f"{system}:/source:ro", "-v", f"{optional}:/optional:ro", IMAGE, "sleep", "infinity").decode().strip()
