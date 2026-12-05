@@ -32,6 +32,8 @@ expected_workflows = {
     "testing.yml",
     # Stub that starts the experimental 2.0 build on its own branch.
     "v2-build.yml",
+    # Stub that starts the weekly 2.0 FreeBSD base pin renewal on its own branch.
+    "v2-pin.yml",
 }
 workflow_paths = sorted(WORKFLOWS.glob("*.yml"))
 require({path.name for path in workflow_paths} == expected_workflows,
