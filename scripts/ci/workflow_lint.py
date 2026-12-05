@@ -328,9 +328,9 @@ def pin_exception(lines: list[str]) -> tuple[set[int], list[str]]:
     if triggers(lines) != ["workflow_dispatch"]:
         problems.append("the pin renewal is started by workflow_dispatch only (the schedule lives in the stub on main)")
     jobs = lines[next((n for n, line in enumerate(lines) if line.rstrip() == "jobs:"), len(lines)) + 1:]
-    if [line.rstrip() for line in jobs if re.match(r"^  \S", line)] != ["  check:", "  mirror:", "  propose:"]:
-        problems.append("the pin renewal has the jobs check, mirror and propose")
-    for name in ("check", "mirror", "propose"):
+    if [line.rstrip() for line in jobs if re.match(r"^  \S", line)] != ["  check:", "  mirror:", "  propose:", "  image_test:"]:
+        problems.append("the pin renewal has the jobs check, mirror, propose and image_test")
+    for name in ("check", "mirror", "propose", "image_test"):
         if not any(lines[number].startswith("    if:") and "github.ref == 'refs/heads/2.0'" in lines[number] for number in job_range(lines, name)):
             problems.append(f"the pin job {name} runs only for the 2.0 branch")
     for wanted in ("    runs-on: ubuntu-24.04", "      contents: read"):

@@ -20,6 +20,10 @@ on:
         description: Do not mirror; only report and propose (needs a set that is already mirrored)
         type: boolean
         default: false
+      image_test:
+        description: Experiment only - assemble the builder image from the pinned set and boot it; no mirror, no proposal, no credential
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -48,7 +52,7 @@ jobs:
 
   mirror:
     needs: check
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && needs.check.outputs.needs_mirror == 'true' && !inputs.propose_only
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && needs.check.outputs.needs_mirror == 'true' && !inputs.propose_only && !inputs.image_test
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     environment: publish-2.0
@@ -64,7 +68,7 @@ jobs:
 
   propose:
     needs: [check, mirror]
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && !cancelled() && needs.check.outputs.newer == 'true' && (needs.mirror.result == 'success' || needs.mirror.result == 'skipped')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && !cancelled() && !inputs.image_test && needs.check.outputs.newer == 'true' && (needs.mirror.result == 'success' || needs.mirror.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -87,3 +91,20 @@ jobs:
           set -euo pipefail
           gh issue create --repo "${GITHUB_REPOSITORY}" --title "2.0 FreeBSD base pin: set ${NEW_SET} is mirrored" \
             --body "A newer base set is in the mirror. The proposed lock.json and base-provides.json changes are in the artifact pin-proposal of ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}. Commit them to the 2.0 branch after checking that the patch series applies (build/build check). No build was started."
+
+  image_test:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/2.0' && inputs.image_test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the host tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends makefs gdisk dosfstools mtools qemu-system-x86 qemu-utils ovmf xorriso zstd
+          if [[ -e /dev/kvm ]]; then sudo chmod a+rw /dev/kvm; fi
+      - name: Assemble the image from the pinned set and boot it
+        run: sudo env "PATH=${PATH}" python3 -B build/assemble_builder.py --work "${RUNNER_TEMP}/assemble" --output "${RUNNER_TEMP}/assemble/builder.qcow2" --smoke
