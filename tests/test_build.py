@@ -112,6 +112,29 @@ class NameTests(unittest.TestCase):
         self.assertEqual([("FreeSense-native", "p", "", "", "sysutils/FreeSense-native"), ("haproxy", "p", "", "", "net/haproxy"),
                           ("file:x/none", "p", "", "", "x/none"), ("kea", "p", ">=", "1", "net/kea")], packages.by_origin(wanted, owned, catalogue))
 
+    def test_optional_plan_builds_the_helper_ports_of_the_listed_ones(self):
+        loader = SourceFileLoader("freesense_optional", str(BUILD / "optional"))
+        optional = module_from_spec(spec_from_loader(loader.name, loader))
+        loader.exec_module(optional)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def port(origin, body):
+                (root / "freesense-packages" / origin).mkdir(parents=True)
+                (root / "freesense-packages" / origin / "Makefile").write_text(body, encoding="utf-8")
+
+            port("net/FreeSense-pkg-x", "PORTNAME=\tFreeSense-pkg-x\nRUN_DEPENDS=\tfreesense-y>=1:net/freesense-y \\\n\t${LOCALBASE}/bin/z:www/z-bin \\\n"
+                 "\t${LOCALBASE}/FreeSense/a.php:security/FreeSense-system@php86\n")
+            port("net/freesense-y", "PORTNAME=\ty\nMAINTAINER=\tcoreteam@freesense.org\nPKGNAMEPREFIX=\tfreesense-\nLIB_DEPENDS=\tlibq.so:www/z-bin overlay>=1:net-mgmt/overlay\n")
+            port("net-mgmt/overlay", "PORTNAME=\toverlay\n")
+            port("www/z-bin", "PORTNAME=\tz-bin\nMAINTAINER=\tcoreteam@freesense.org\n")
+            origins = optional.with_helpers(root, ["net/FreeSense-pkg-x"])
+            self.assertEqual(["net/FreeSense-pkg-x", "net/freesense-y", "www/z-bin"], origins)
+            ours, wanted = optional.requirements(root, origins, {"package": "php86", "core_extensions": []})
+            self.assertEqual({"FreeSense-pkg-x": "net/FreeSense-pkg-x", "freesense-y": "net/freesense-y", "z-bin": "www/z-bin"}, ours)
+            names = [name for name, *_ in packages.by_origin(wanted, ours, {"FreeSense-system": {"origin": "security/FreeSense-system"}})]
+            self.assertEqual(["freesense-y", "z-bin", "FreeSense-system", "z-bin", "overlay"], names)
+
     def test_version_order(self):
         ordered = ["1.0rc1", "1.0", "1.0_1", "1.0.1", "1.2", "1.10", "0.1,1"]
         self.assertEqual(ordered, sorted(ordered, key=packages.version_key))
