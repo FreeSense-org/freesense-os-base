@@ -89,6 +89,12 @@ grant `GetObject`, `HeadObject` and `PutObject` only.
 | `v2-system-writer` | `freesense-pkg2` (`pkg2.freesense.org`) | `v2/base/`, `v2/system/`, `v2/releases/` and the objects `v2/channels/test.json`, `v2/trust/root.json`, each with `.sig` | `v2` |
 | `v2-promote-writer` | `freesense-pkg2` (`pkg2.freesense.org`) | the objects `v2/channels/devel.json` and `v2/channels/devel.json.sig` only | `v2` |
 | `v2-download-writer` | `freesense-downloads` | `v2/releases/devel/` | `v2` |
+| `v2-mirror-writer` | `freesense-pkg2` (`pkg2.freesense.org`) | `pin/freebsd-16-amd64/sets/`, `pin/freebsd-16-amd64/builder-image/` and the objects `pin/freebsd-16-amd64/current.json`, `index.json`; also `DeleteObjects` | `pin` |
+
+`v2-mirror-writer` belongs to the FreeBSD base pin renewal. It accepts only `v2-pin.yml@refs/heads/2.0` as the dispatched workflow itself
+(event `workflow_dispatch`, environment `publish-2.0`; the weekly start is a stub on main that dispatches that file on `2.0`). It is
+the only 2.0 role with `DeleteObjects`: the renewal deletes the sets older than the newest three, and only below
+`pin/freebsd-16-amd64/sets/` (the script refuses any other key); it cannot reach `v2/`, `v1/` or the downloads bucket.
 
 R2 cannot restrict a session to creating objects. The publisher must upload
 everything except the replaceable objects (the channel files, `v2/trust/root.json`

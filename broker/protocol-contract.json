@@ -20,6 +20,7 @@
   "prefix": "v1",
   "role_prefixes": {
     "v2-download-writer": "v2",
+    "v2-mirror-writer": "pin",
     "v2-optional-writer": "v2",
     "v2-package-writer": "v2",
     "v2-promote-writer": "v2",
@@ -44,6 +45,7 @@
     "retention-download-reader",
     "retention-state-writer",
     "v2-download-writer",
+    "v2-mirror-writer",
     "v2-optional-writer",
     "v2-package-writer",
     "v2-promote-writer",

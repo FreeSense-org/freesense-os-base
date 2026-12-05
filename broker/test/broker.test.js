@@ -940,14 +940,16 @@ describe("identity boundaries", () => {
 describe("2.0 publisher identity", () => {
   const PKG2_BUCKET = "freesense-pkg2";
   const v2Env = Object.freeze({ ...env, R2_PKG2_BUCKET: PKG2_BUCKET });
-  const v2Roles = ["v2-package-writer", "v2-optional-writer", "v2-system-writer", "v2-promote-writer", "v2-download-writer"];
+  const v2Roles = ["v2-package-writer", "v2-optional-writer", "v2-system-writer", "v2-promote-writer", "v2-download-writer", "v2-mirror-writer"];
   const v2Workflow = (role) => role === "v2-optional-writer"
     ? protocol.workflows.v2PublishOptional
     : role === "v2-system-writer"
       ? protocol.workflows.v2PublishSystem
       : role === "v2-promote-writer"
         ? protocol.workflows.v2Promote
-        : protocol.workflows.v2Publish;
+        : role === "v2-mirror-writer"
+          ? protocol.workflows.v2Pin
+          : protocol.workflows.v2Publish;
   const v1Roles = Object.keys(protocol.roles).filter((role) => !v2Roles.includes(role));
   const V2_REF = "refs/heads/2.0";
 
@@ -964,6 +966,7 @@ describe("2.0 publisher identity", () => {
   // The promote workflow is dispatched by hand: it is its own caller, not called by the build.
   const v2For = (role, overrides = {}) => v2Claims({
     ...(role === "v2-promote-writer" ? { workflow_ref: protocol.workflows.v2Promote } : {}),
+    ...(role === "v2-mirror-writer" ? { workflow_ref: protocol.workflows.v2Pin } : {}),
     job_workflow_ref: v2Workflow(role),
     ...overrides,
   });
@@ -985,6 +988,39 @@ describe("2.0 publisher identity", () => {
     assert.equal(protocol.workflows.v2PublishSystem,
       `${base}/v2-publish-system.yml@refs/heads/2.0`);
     assert.equal(protocol.workflows.v2Promote, `${base}/v2-promote.yml@refs/heads/2.0`);
+  });
+
+  it("issues the v2-mirror-writer scope only below pin/freebsd-16-amd64/ and only to v2-pin.yml", async () => {
+    const root = "pin/freebsd-16-amd64";
+    assert.equal(protocol.workflows.v2Pin, `${protocol.githubRepository}/.github/workflows/v2-pin.yml@refs/heads/2.0`);
+    const response = await request("v2-mirror-writer", v2For("v2-mirror-writer"), undefined, v2Env);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.bucket, PKG2_BUCKET);
+    assert.equal(body.prefix, "pin");
+    assert.equal(contract.role_prefixes["v2-mirror-writer"], "pin");
+    const session = decodeSession(body.session_token);
+    assert.deepEqual(session.paths, {
+      prefixPaths: [`${root}/sets/`, `${root}/builder-image/`],
+      objectPaths: [`${root}/current.json`, `${root}/index.json`],
+    });
+    assert.deepEqual(session.actions, ["GetObject", "HeadObject", "PutObject", "DeleteObjects"]);
+    assert.equal(session.exp - session.iat, 1800);
+    // No other 2.0 role is deletable, and this role cannot be used from another workflow, branch, event or environment.
+    for (const role of v2Roles.filter((name) => name !== "v2-mirror-writer")) {
+      assert.ok(!protocol.roles[role].actions.includes("DeleteObjects"), role);
+      await denied(role, v2For("v2-mirror-writer"), "the pin workflow");
+    }
+    for (const [label, claims] of [
+      ["the build workflow", v2Claims()],
+      ["another job workflow", v2For("v2-mirror-writer", { job_workflow_ref: protocol.workflows.v2Publish })],
+      ["main", v2For("v2-mirror-writer", { workflow_ref: onMain(protocol.workflows.v2Pin),
+        job_workflow_ref: onMain(protocol.workflows.v2Pin), ref: "refs/heads/main" })],
+      ["a schedule event", v2For("v2-mirror-writer", { event_name: "schedule" })],
+      ["another environment", v2For("v2-mirror-writer", { environment: "build" })],
+    ]) {
+      await denied("v2-mirror-writer", claims, label);
+    }
   });
 
   for (const [role, bucket, prefixes, objects] of [
@@ -1165,9 +1201,10 @@ describe("2.0 publisher identity", () => {
     for (const role of v2Roles) {
       for (const [label, overrides] of cases) {
         // A direct dispatch carries no job workflow claim of its own, as for every direct 1.x workflow.
-        if (role === "v2-promote-writer" && label === "no job workflow claim") continue;
+        const direct = role === "v2-promote-writer" || role === "v2-mirror-writer";
+        if (direct && label === "no job workflow claim") continue;
         // The promote file is its own caller, so "dispatched directly" is its normal form.
-        if (role === "v2-promote-writer" && ["publish file dispatched directly"].includes(label)) continue;
+        if (direct && ["publish file dispatched directly"].includes(label)) continue;
         await denied(role, v2For(role, overrides), label);
       }
     }
