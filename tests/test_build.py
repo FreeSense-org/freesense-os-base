@@ -100,6 +100,18 @@ class NameTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             packages.dependency("/usr/local/bin/x:devel/x")
 
+    def test_file_dependencies_resolve_to_the_package_of_their_origin(self):
+        word = "${LOCALBASE}/libexec/freesense-daemon-exec:sysutils/FreeSense-native"
+        self.assertEqual(("file:sysutils/FreeSense-native", "", "", "sysutils/FreeSense-native"), packages.dependency(word))
+        self.assertEqual(("file:net/libmaxminddb", "", "", "net/libmaxminddb"), packages.dependency("libmaxminddb.so:net/libmaxminddb"))
+        self.assertEqual("file:security/FreeSense-system", packages.dependency("${LOCALBASE}/FreeSense/lib/a.php:security/FreeSense-system@php86")[0])
+        wanted = [packages.dependency(word) and ("file:sysutils/FreeSense-native", "p", "", "", "sysutils/FreeSense-native"),
+                  ("file:net/haproxy", "p", "", "", "net/haproxy"), ("file:x/none", "p", "", "", "x/none"), ("kea", "p", ">=", "1", "net/kea")]
+        owned = {"FreeSense-native": "sysutils/FreeSense-native"}
+        catalogue = {"haproxy": {"origin": "net/haproxy"}, "kea": {"origin": "net/kea"}}
+        self.assertEqual([("FreeSense-native", "p", "", "", "sysutils/FreeSense-native"), ("haproxy", "p", "", "", "net/haproxy"),
+                          ("file:x/none", "p", "", "", "x/none"), ("kea", "p", ">=", "1", "net/kea")], packages.by_origin(wanted, owned, catalogue))
+
     def test_version_order(self):
         ordered = ["1.0rc1", "1.0", "1.0_1", "1.0.1", "1.2", "1.10", "0.1,1"]
         self.assertEqual(ordered, sorted(ordered, key=packages.version_key))

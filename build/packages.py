@@ -29,12 +29,30 @@ def make_words(text: str, variable: str) -> list[str]:
     return words
 
 
+FILE_DEPENDENCY = "file:"
+
+
 def dependency(word: str) -> tuple[str, str, str, str]:
-    """'kea>=3.2.1:net/kea' -> ('kea', '>=', '3.2.1', 'net/kea')."""
+    """'kea>=3.2.1:net/kea' -> ('kea', '>=', '3.2.1', 'net/kea'). A file dependency, '${LOCALBASE}/sbin/haproxy:net/haproxy@php86' or a library 'libx.so:net/libx',
+    names the port that provides the file or library and no package: the name is FILE_DEPENDENCY plus the origin until `by_origin`."""
+    file = re.fullmatch(r"(?:\$\{LOCALBASE\}/[A-Za-z0-9._/+-]+|lib[A-Za-z0-9_+-]+\.so[0-9.]*):([A-Za-z0-9._+-]+/[A-Za-z0-9._+-]+)(?:@[A-Za-z0-9_,-]+)?", word)
+    if file:
+        return FILE_DEPENDENCY + file[1], "", "", file[1]
     match = re.fullmatch(r"([^<>=:]+)(>=|<=|=|>|<)((?:\$\{[^}]*\}|[^:$])+):([^:]+)(?::.*)?", word)
     if not match:
         raise ValueError(f"unsupported dependency form: {word}")
     return match[1], match[2], match[3], match[4]
+
+
+def by_origin(wanted: list, owned: dict, catalogue: dict) -> list:
+    """Replace the file dependencies by the package of their origin: one of our ports (`owned` maps package name to origin) or
+    a catalogue package. One no source has stays a name that `resolve` reports as missing."""
+    providers = {origin: name for name, origin in owned.items()}
+    for name, entry in sorted(catalogue.items(), reverse=True):
+        providers[entry["origin"].split("@")[0]] = name
+    providers.update({origin: name for name, origin in owned.items()})
+    return [(providers.get(origin, name), who, operator, version, origin) if name.startswith(FILE_DEPENDENCY) else (name, who, operator, version, origin)
+            for name, who, operator, version, origin in wanted]
 
 
 def port_files(workspace: Path) -> list[Path]:

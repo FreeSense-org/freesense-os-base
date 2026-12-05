@@ -90,6 +90,8 @@ def plan(workspace: Path, lock: dict, catalogue: dict, base: dict, origins: list
         return result
 
     shipped_ours, shipped_wanted = packages.with_custom_ports(system_ours, system_wanted, lock["custom_ports"])
+    owned = {**shipped_ours, **ours}
+    wanted = packages.by_origin(wanted, owned, catalogue)
     system = resolve(shipped_ours, shipped_wanted)
     optional = resolve({**shipped_ours, **ours}, wanted)
     # The port build only registers dependencies: stock packages stand in for the System's own builds.
