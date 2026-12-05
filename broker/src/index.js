@@ -63,6 +63,10 @@ const V2_PUBLISH_SYSTEM_WORKFLOW =
   `${GITHUB_REPOSITORY}/.github/workflows/v2-publish-system.yml@${V2_REF}`;
 const V2_PROMOTE_WORKFLOW =
   `${GITHUB_REPOSITORY}/.github/workflows/v2-promote.yml@${V2_REF}`;
+const V2_PIN_WORKFLOW =
+  `${GITHUB_REPOSITORY}/.github/workflows/v2-pin.yml@${V2_REF}`;
+const V2_MIRROR_PREFIX = "pin";
+const V2_MIRROR_ROOT = "pin/freebsd-16-amd64";
 
 const REQUEST_SCHEMA = "fsbuild.credential-request/v1";
 const RESPONSE_SCHEMA = "fsbuild.temporary-r2-credentials/v1";
@@ -358,6 +362,26 @@ const ROLE_DEFINITIONS = Object.freeze({
         `${V2_PREFIX}/channels/devel.json`,
         `${V2_PREFIX}/channels/devel.json.sig`,
       ];
+    },
+  },
+  // The FreeBSD base pin renewal keeps the pinned base package set in our own
+  // R2 (pin/freebsd-16-amd64/): immutable sets/ (written once, pruned to the newest
+  // three by the workflow), builder-image/, and the two pointer objects it
+  // replaces. Only v2-pin.yml, dispatched on the 2.0 branch (by hand or by the
+  // weekly stub on main), qualifies. It reaches nothing under v2/ or v1/.
+  "v2-mirror-writer": {
+    ref: V2_REF,
+    prefix: V2_MIRROR_PREFIX,
+    environments: ["publish-2.0"],
+    workflow: "mirror-2.0",
+    bucket: "packages2",
+    actions: ["GetObject", "HeadObject", "PutObject", "DeleteObjects"],
+    ttlSeconds: 30 * 60,
+    prefixPaths() {
+      return [`${V2_MIRROR_ROOT}/sets/`, `${V2_MIRROR_ROOT}/builder-image/`];
+    },
+    objectPaths() {
+      return [`${V2_MIRROR_ROOT}/current.json`, `${V2_MIRROR_ROOT}/index.json`];
     },
   },
   "v2-download-writer": {
@@ -856,6 +880,8 @@ function authorizedWorkflow(claims, kind) {
       return v2PublishWorkflow(claims, V2_PUBLISH_OPTIONAL_WORKFLOW);
     case "publish-2.0-system":
       return v2PublishWorkflow(claims, V2_PUBLISH_SYSTEM_WORKFLOW);
+    case "mirror-2.0":
+      return directWorkflow(claims, V2_PIN_WORKFLOW, ["workflow_dispatch"]);
     case "promote-2.0":
       return directWorkflow(claims, V2_PROMOTE_WORKFLOW, ["workflow_dispatch"]);
     default:
@@ -1214,6 +1240,7 @@ export const protocol = Object.freeze({
     v2PublishOptional: V2_PUBLISH_OPTIONAL_WORKFLOW,
     v2PublishSystem: V2_PUBLISH_SYSTEM_WORKFLOW,
     v2Promote: V2_PROMOTE_WORKFLOW,
+    v2Pin: V2_PIN_WORKFLOW,
   }),
 });
 
