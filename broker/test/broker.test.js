@@ -1309,3 +1309,80 @@ describe("2.0 publisher identity", () => {
     assert.equal(wrangler.vars.R2_PKG2_BUCKET, "freesense-pkg2");
   });
 });
+
+describe("2.0 roles from the builder repository", () => {
+  const v2Env = Object.freeze({ ...env, R2_PKG2_BUCKET: "freesense-pkg2" });
+  const roles = ["v2-package-writer", "v2-optional-writer", "v2-system-writer", "v2-promote-writer", "v2-download-writer", "v2-mirror-writer"];
+  const w = protocol.builderWorkflows;
+  const caller = (role) => role === "v2-optional-writer" ? w.publishOptional
+    : role === "v2-system-writer" ? w.publishSystem
+      : role === "v2-promote-writer" ? w.promote
+        : role === "v2-mirror-writer" ? w.pin : w.publish;
+  const direct = (role) => role === "v2-promote-writer" || role === "v2-mirror-writer";
+  const claimsOf = (role, overrides = {}) => claimsFor("coordinator", {
+    repository: protocol.builderRepository,
+    repository_id: protocol.builderRepositoryId,
+    sub: `${protocol.builderSubjectPrefix}:environment:publish-2.0`,
+    ref: "refs/heads/main",
+    environment: "publish-2.0",
+    event_name: "workflow_dispatch",
+    workflow_ref: direct(role) ? caller(role) : w.build,
+    job_workflow_ref: caller(role),
+    job_workflow_sha: "b".repeat(40),
+    ...overrides,
+  });
+  async function status(role, claims) {
+    return (await request(role, claims, undefined, v2Env)).status;
+  }
+
+  it("names the repository, its id, subject and main-branch workflows", () => {
+    assert.equal(protocol.builderRepository, "FreeSense-org/freesense-builder");
+    assert.equal(protocol.builderSubjectPrefix, "repo:FreeSense-org@297040764/freesense-builder@1485009300");
+    assert.equal(w.build, "FreeSense-org/freesense-builder/.github/workflows/v2-build.yml@refs/heads/main");
+    assert.equal(w.pin, "FreeSense-org/freesense-builder/.github/workflows/v2-pin.yml@refs/heads/main");
+  });
+
+  it("issues each v2 role to its workflow in the builder repository with the same scope as before", async () => {
+    for (const role of roles) {
+      const response = await request(role, claimsOf(role), undefined, v2Env);
+      assert.equal(response.status, 200, role);
+      const body = await response.json();
+      assert.equal(body.prefix, protocol.roles[role].prefix, role);
+    }
+  });
+
+  it("denies the builder repository every role that is not a v2 role", async () => {
+    for (const role of Object.keys(protocol.roles).filter((name) => !roles.includes(name))) {
+      assert.equal(await status(role, claimsOf("v2-mirror-writer")), 403, role);
+    }
+  });
+
+  it("binds the builder repository to its own identity, branch, environment and workflows", async () => {
+    for (const role of roles) {
+      for (const [label, overrides] of [
+        ["the 2.0 branch", { ref: "refs/heads/2.0" }],
+        ["another branch", { ref: "refs/heads/feature" }],
+        ["an unprotected ref", { ref_protected: "false" }],
+        ["a wrong repository id", { repository_id: "1307808114" }],
+        ["a subject of the old repository", { sub: `${protocol.githubSubjectPrefix}:environment:publish-2.0` }],
+        ["another environment", { environment: "build", sub: `${protocol.builderSubjectPrefix}:environment:build` }],
+        ["a private repository", { repository_visibility: "private" }],
+        ["an old repository workflow", { workflow_ref: protocol.workflows.v2Build, job_workflow_ref: protocol.workflows.v2Publish }],
+        ["a schedule event", { event_name: "schedule" }],
+      ]) {
+        assert.equal(await status(role, claimsOf(role, overrides)), 403, `${role}: ${label}`);
+      }
+    }
+    assert.equal(await status("v2-optional-writer", claimsOf("v2-optional-writer", { job_workflow_ref: w.publish })), 403);
+    assert.equal(await status("v2-mirror-writer", claimsOf("v2-mirror-writer", { workflow_ref: w.build })), 403);
+  });
+
+  it("keeps the old repository's claims for the same roles working and bound to 2.0", async () => {
+    const old = claimsFor("coordinator", {
+      ref: "refs/heads/2.0", environment: "publish-2.0", event_name: "workflow_dispatch",
+      workflow_ref: protocol.workflows.v2Pin, job_workflow_ref: protocol.workflows.v2Pin, job_workflow_sha: "b".repeat(40),
+    });
+    assert.equal(await status("v2-mirror-writer", old), 200);
+    assert.equal(await status("v2-mirror-writer", { ...old, ref: "refs/heads/main" }), 403);
+  });
+});

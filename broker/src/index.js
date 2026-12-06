@@ -65,6 +65,43 @@ const V2_PROMOTE_WORKFLOW =
   `${GITHUB_REPOSITORY}/.github/workflows/v2-promote.yml@${V2_REF}`;
 const V2_PIN_WORKFLOW =
   `${GITHUB_REPOSITORY}/.github/workflows/v2-pin.yml@${V2_REF}`;
+// The 2.0 pipeline moved to its own repository. Its v2-* roles (`builder: true`)
+// are also issued to workflows of this repository, bound to its main branch;
+// every other role, and the same roles for freesense-os-base, are unchanged.
+const BUILDER_REPOSITORY = "FreeSense-org/freesense-builder";
+const BUILDER_REPOSITORY_ID = "1485009300";
+const BUILDER_SUBJECT_PREFIX =
+  "repo:FreeSense-org@297040764/freesense-builder@1485009300";
+const BUILDER_REF = "refs/heads/main";
+
+function v2Workflows(repository, ref) {
+  const file = (name) => `${repository}/.github/workflows/${name}@${ref}`;
+  return Object.freeze({
+    build: file("v2-build.yml"),
+    publish: file("v2-publish.yml"),
+    publishOptional: file("v2-publish-optional.yml"),
+    publishSystem: file("v2-publish-system.yml"),
+    promote: file("v2-promote.yml"),
+    pin: file("v2-pin.yml"),
+  });
+}
+
+const V2_SOURCES = Object.freeze({
+  legacy: Object.freeze({
+    repository: GITHUB_REPOSITORY,
+    repositoryId: GITHUB_REPOSITORY_ID,
+    subjectPrefix: GITHUB_SUBJECT_PREFIX,
+    ref: V2_REF,
+    workflows: v2Workflows(GITHUB_REPOSITORY, V2_REF),
+  }),
+  builder: Object.freeze({
+    repository: BUILDER_REPOSITORY,
+    repositoryId: BUILDER_REPOSITORY_ID,
+    subjectPrefix: BUILDER_SUBJECT_PREFIX,
+    ref: BUILDER_REF,
+    workflows: v2Workflows(BUILDER_REPOSITORY, BUILDER_REF),
+  }),
+});
 const V2_MIRROR_PREFIX = "pin";
 const V2_MIRROR_ROOT = "pin/freebsd-16-amd64";
 
@@ -285,6 +322,7 @@ const ROLE_DEFINITIONS = Object.freeze({
   // PUT. Neither role can list, delete, copy or upload multipart.
   "v2-package-writer": {
     ref: V2_REF,
+    builder: true,
     prefix: V2_PREFIX,
     environments: ["publish-2.0"],
     workflow: "publish-2.0",
@@ -303,6 +341,7 @@ const ROLE_DEFINITIONS = Object.freeze({
   // workflow qualifies, not the system publish file.
   "v2-optional-writer": {
     ref: V2_REF,
+    builder: true,
     prefix: V2_PREFIX,
     environments: ["publish-2.0"],
     workflow: "publish-2.0-optional",
@@ -322,6 +361,7 @@ const ROLE_DEFINITIONS = Object.freeze({
   // the workflow, which holds no promote key).
   "v2-system-writer": {
     ref: V2_REF,
+    builder: true,
     prefix: V2_PREFIX,
     environments: ["publish-2.0"],
     workflow: "publish-2.0-system",
@@ -350,6 +390,7 @@ const ROLE_DEFINITIONS = Object.freeze({
   // qualifies; the promote private key is never in GitHub.
   "v2-promote-writer": {
     ref: V2_REF,
+    builder: true,
     prefix: V2_PREFIX,
     environments: ["publish-2.0"],
     workflow: "promote-2.0",
@@ -371,6 +412,7 @@ const ROLE_DEFINITIONS = Object.freeze({
   // weekly stub on main), qualifies. It reaches nothing under v2/ or v1/.
   "v2-mirror-writer": {
     ref: V2_REF,
+    builder: true,
     prefix: V2_MIRROR_PREFIX,
     environments: ["publish-2.0"],
     workflow: "mirror-2.0",
@@ -386,6 +428,7 @@ const ROLE_DEFINITIONS = Object.freeze({
   },
   "v2-download-writer": {
     ref: V2_REF,
+    builder: true,
     prefix: V2_PREFIX,
     environments: ["publish-2.0"],
     workflow: "publish-2.0",
@@ -830,17 +873,17 @@ function artifactWorkflow(claims) {
 // Only the reusable publish file, called by a manually dispatched 2.0 build of
 // the same commit. A job written in the build workflow itself has that
 // workflow as its job_workflow_ref and gets nothing.
-function v2PublishWorkflow(claims, reusableWorkflow = V2_PUBLISH_WORKFLOW) {
+function v2PublishWorkflow(claims, source, reusable = "publish") {
   return (
-    claims.workflow_ref === V2_BUILD_WORKFLOW &&
-    claims.job_workflow_ref === reusableWorkflow &&
+    claims.workflow_ref === source.workflows.build &&
+    claims.job_workflow_ref === source.workflows[reusable] &&
     claims.event_name === "workflow_dispatch" &&
     SHA_PATTERN.test(claims.job_workflow_sha ?? "") &&
     claims.job_workflow_sha === claims.workflow_sha
   );
 }
 
-function authorizedWorkflow(claims, kind) {
+function authorizedWorkflow(claims, kind, source = V2_SOURCES.legacy) {
   switch (kind) {
     case "coordinator":
       return coordinatorWorkflow(claims);
@@ -875,15 +918,15 @@ function authorizedWorkflow(claims, kind) {
     case "mirror":
       return directWorkflow(claims, MIRROR_WORKFLOW, ["workflow_dispatch"]);
     case "publish-2.0":
-      return v2PublishWorkflow(claims);
+      return v2PublishWorkflow(claims, source);
     case "publish-2.0-optional":
-      return v2PublishWorkflow(claims, V2_PUBLISH_OPTIONAL_WORKFLOW);
+      return v2PublishWorkflow(claims, source, "publishOptional");
     case "publish-2.0-system":
-      return v2PublishWorkflow(claims, V2_PUBLISH_SYSTEM_WORKFLOW);
+      return v2PublishWorkflow(claims, source, "publishSystem");
     case "mirror-2.0":
-      return directWorkflow(claims, V2_PIN_WORKFLOW, ["workflow_dispatch"]);
+      return directWorkflow(claims, source.workflows.pin, ["workflow_dispatch"]);
     case "promote-2.0":
-      return directWorkflow(claims, V2_PROMOTE_WORKFLOW, ["workflow_dispatch"]);
+      return directWorkflow(claims, source.workflows.promote, ["workflow_dispatch"]);
     default:
       return false;
   }
@@ -896,12 +939,21 @@ function authorizeRole(claims, role) {
     : role === "pin-writer"
       ? ["github-hosted", "self-hosted"]
       : ["github-hosted"];
+  // Only a role marked `builder` has a second home; its binding then is that
+  // repository's main branch and its own workflow files, nothing mixed.
+  const fromBuilder = definition.builder === true &&
+    claims.repository === BUILDER_REPOSITORY;
+  const source = fromBuilder ? V2_SOURCES.builder : undefined;
+  const repository = source?.repository ?? GITHUB_REPOSITORY;
+  const repositoryId = source?.repositoryId ?? GITHUB_REPOSITORY_ID;
+  const subjectPrefix = source?.subjectPrefix ?? GITHUB_SUBJECT_PREFIX;
+  const boundRef = source?.ref ?? definition.ref ?? MAIN_REF;
   if (
-    claims.repository !== GITHUB_REPOSITORY ||
-    claims.repository_id !== GITHUB_REPOSITORY_ID ||
+    claims.repository !== repository ||
+    claims.repository_id !== repositoryId ||
     claims.repository_owner_id !== GITHUB_REPOSITORY_OWNER_ID ||
     claims.repository_visibility !== "public" ||
-    claims.ref !== (definition.ref ?? MAIN_REF) ||
+    claims.ref !== boundRef ||
     claims.ref_type !== "branch" ||
     claims.ref_protected !== "true" ||
     !expectedRunners.includes(claims.runner_environment) ||
@@ -909,8 +961,8 @@ function authorizeRole(claims, role) {
     !SHA_PATTERN.test(claims.sha ?? "") ||
     !SHA_PATTERN.test(claims.workflow_sha ?? "") ||
     !definition.environments.includes(claims.environment) ||
-    claims.sub !== `${GITHUB_SUBJECT_PREFIX}:environment:${claims.environment}` ||
-    !authorizedWorkflow(claims, definition.workflow)
+    claims.sub !== `${subjectPrefix}:environment:${claims.environment}` ||
+    !authorizedWorkflow(claims, definition.workflow, source ?? V2_SOURCES.legacy)
   ) {
     throw new BrokerError(403, "access_denied");
   }
@@ -1212,6 +1264,11 @@ export const protocol = Object.freeze({
   githubRepositoryId: GITHUB_REPOSITORY_ID,
   githubRepositoryOwnerId: GITHUB_REPOSITORY_OWNER_ID,
   githubSubjectPrefix: GITHUB_SUBJECT_PREFIX,
+  builderRepository: BUILDER_REPOSITORY,
+  builderRepositoryId: BUILDER_REPOSITORY_ID,
+  builderSubjectPrefix: BUILDER_SUBJECT_PREFIX,
+  builderRef: BUILDER_REF,
+  builderWorkflows: V2_SOURCES.builder.workflows,
   githubAudience: GITHUB_AUDIENCE,
   requestSchema: REQUEST_SCHEMA,
   responseSchema: RESPONSE_SCHEMA,

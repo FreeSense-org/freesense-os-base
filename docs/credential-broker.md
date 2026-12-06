@@ -96,6 +96,16 @@ grant `GetObject`, `HeadObject` and `PutObject` only.
 the only 2.0 role with `DeleteObjects`: the renewal deletes the sets older than the newest three, and only below
 `pin/freebsd-16-amd64/sets/` (the script refuses any other key); it cannot reach `v2/`, `v1/` or the downloads bucket.
 
+### The 2.0 roles from the builder repository
+
+Every `v2-*` role is also issued to `FreeSense-org/freesense-builder` (repository id `1485009300`, subject
+`repo:FreeSense-org@297040764/freesense-builder@1485009300:environment:publish-2.0`). From that repository the binding is its
+`refs/heads/main` (protected), environment `publish-2.0`, and its own `v2-build.yml` calling `v2-publish*.yml`, or `v2-pin.yml` /
+`v2-promote.yml` dispatched directly; the old repository's workflow files and the `2.0` branch do not qualify there, and the
+builder repository gets no 1.x role. For freesense-os-base nothing changed: the same roles stay bound to `refs/heads/2.0`. Prefixes
+and buckets are the same as in the table (they match `lines/2.0/line.json`: `r2.prefix` `v2`, `r2.pin_prefix`
+`pin/freebsd-16-amd64`).
+
 R2 cannot restrict a session to creating objects. The publisher must upload
 everything except the replaceable objects (the channel files, `v2/trust/root.json`
 and their `.sig` files) with a conditional single-part PUT
