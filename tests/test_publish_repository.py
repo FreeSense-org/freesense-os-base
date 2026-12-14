@@ -77,6 +77,10 @@ class PublishRepositoryTests(unittest.TestCase):
         calls, output = self.publish()
         copy = next(i for i, c in enumerate(calls) if f"artifacts/system/{PREVIOUS}/amd64" in c)
         self.assertIn("--immutable", calls[copy])
+        self.assertIn(f"/{PREVIOUS}/amd64/ R2:", calls[copy])
+        for command in calls:
+            if command.startswith("copy "):
+                self.assertTrue(command.endswith("/new/amd64/"), command)
         self.assertEqual(calls[copy + 1:copy + 2], ["  All/same-1.pkg"])
         upload = next(i for i, c in enumerate(calls) if c.startswith("copy ") and " repo R2:" in c)
         uploaded = [c.strip() for c in calls[upload + 1:] if c.startswith("  ")]

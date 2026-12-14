@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 
 from binary_seed import verify_catalogue
+from multiarch_pin import blob
 from resolve_worker_tools import resolve_worker_tools
 
 TARGETS = {"amd64": ("amd64", "amd64"), "arm64": ("arm64", "aarch64")}
@@ -91,6 +92,29 @@ def image(checksums: Path, directory_url: str, arch: str, package_arch: str,
             "sha256": matches[0][2]}
 
 
+def mirrored_inputs(previous: dict, metadata: dict, arch: str, now: datetime) -> dict:
+    """Reuse only content-addressed artifacts bound to the exact previous snapshot."""
+    snapshot = previous["bootstrap_snapshot"]
+    if (now < datetime.fromisoformat(previous["valid_until"].replace("Z", "+00:00"))
+            or snapshot["commit"] != metadata["source_commit"]
+            or snapshot["build_date"] != metadata["build_date"]
+            or snapshot["revision_prefix"] != metadata["revision"]
+            or snapshot["osversion"] != metadata["osversion"]):
+        raise ValueError("mirrored recovery needs the expired pin's exact FreeBSD revision")
+    target = previous["targets"][arch]
+    worker, jail = target["worker_image"], target["jail_seed"]
+    blob(worker, "worker image")
+    blob(jail, "jail seed")
+    source = jail["source"]
+    if (target["ready"] is not True or worker["architecture"] != arch or worker["boot_verified"] is not True
+            or source["kind"] != "pkgbase" or source["snapshot"] != metadata["pkgbase_snapshot"]):
+        raise ValueError(f"{arch} unverified or mismatched mirrored inputs")
+    return {"worker_image_mirror": worker["sha256"],
+            "jail_seed": {"kind": "pkgbase", "snapshot": source["snapshot"],
+                          "url": source["repo_url"], "sha256": source["repo_tar_sha256"],
+                          "mirror": jail["sha256"]}}
+
+
 def resolve(previous: dict, directory: Path, metadata: dict, sources: dict,
             security_rollover: bool, now: datetime) -> dict:
     revision, build_date = metadata.get("revision"), metadata.get("build_date")
@@ -120,23 +144,37 @@ def resolve(previous: dict, directory: Path, metadata: dict, sources: dict,
         reports[arch] = {
             "abi": f"FreeBSD:16:{package_arch}",
             "catalog_ports_commit": ports[arch],
-            "jail_seed": pkgbase_repo(
-                target / "PKGBASE.SHA256", metadata["pkgbase_urls"][arch], dist_arch,
-                package_arch, metadata["pkgbase_snapshot"]),
             "package_catalog": {
                 "url": f"https://pkg.freebsd.org/FreeBSD:16:{package_arch}/latest/packagesite.pkg",
                 "sha256": catalog_sha,
             },
-            "worker_image_compressed": image(
-                target / "CHECKSUM.SHA256", metadata["vm_urls"][arch], dist_arch,
-                package_arch, build_date, revision),
             "catalog_osversion": catalog_osversion,
         }
+        if metadata.get("reuse_snapshot"):
+            if security_rollover:
+                raise ValueError("mirrored recovery cannot override the normal pin window")
+            reports[arch].update(mirrored_inputs(previous, metadata, arch, now))
+        else:
+            reports[arch].update({
+                "jail_seed": pkgbase_repo(
+                    target / "PKGBASE.SHA256", metadata["pkgbase_urls"][arch], dist_arch,
+                    package_arch, metadata["pkgbase_snapshot"]),
+                "worker_image_compressed": image(
+                    target / "CHECKSUM.SHA256", metadata["vm_urls"][arch], dist_arch,
+                    package_arch, build_date, revision),
+            })
     start = now.replace(microsecond=0) if security_rollover else datetime.fromisoformat(
         previous["valid_until"].replace("Z", "+00:00"))
     if start.tzinfo is None:
         raise ValueError("pin boundary has no timezone")
     start = start.astimezone(timezone.utc)
+    # Freeze the candidate window before fetching the ports history.
+    if "window_end" in metadata:
+        end = datetime.fromisoformat(metadata["window_end"].replace("Z", "+00:00"))
+        if end != start:
+            if end > now or (not security_rollover and end < start):
+                raise ValueError("invalid ports window end")
+            start = end
     selection = None
     candidates = metadata.get("candidate_commits")
     if candidates is not None:

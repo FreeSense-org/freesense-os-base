@@ -246,6 +246,11 @@ class MultiarchPinTests(unittest.TestCase):
         self.assertEqual(multiarch_pin.rollover(previous, candidate, security_rollover=True), candidate)
         candidate.update(valid_from="2026-09-15T00:00:00Z", valid_until="2026-09-29T00:00:00Z")
         self.assertEqual(multiarch_pin.rollover(previous, candidate), candidate)
+        candidate.update(valid_from="2026-10-10T00:00:00Z", valid_until="2026-10-24T00:00:00Z")
+        self.assertEqual(multiarch_pin.rollover(previous, candidate), candidate)
+        candidate.update(valid_from="2099-10-10T00:00:00Z", valid_until="2099-10-24T00:00:00Z")
+        with self.assertRaises(ValueError):
+            multiarch_pin.rollover(previous, candidate)
 
     def test_probe_failure_or_wrong_image_selects_dedicated_before_pair_identity(self):
         pin = pin_fixture()

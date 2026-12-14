@@ -210,8 +210,8 @@ def rollover(previous: dict, candidate: dict, *, security_rollover: bool = False
     validate(candidate)
     start = datetime.fromisoformat(candidate["valid_from"].replace("Z", "+00:00"))
     boundary = datetime.fromisoformat(previous["valid_until"].replace("Z", "+00:00"))
-    if not security_rollover and start != boundary:
-        raise ValueError("normal rollover must start at the previous 14-day boundary")
+    if not security_rollover and start != boundary and not boundary < start <= datetime.now(timezone.utc):
+        raise ValueError("normal rollover cannot overlap the previous pin or skip into the future")
     if security_rollover:
         old_start = datetime.fromisoformat(previous["valid_from"].replace("Z", "+00:00"))
         if start <= old_start:

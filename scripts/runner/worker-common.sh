@@ -305,6 +305,14 @@ PKG_ENV+= IGNORE_OSVERSION=yes
 .if defined(QEMU_EMULATING) && ${.CURDIR:M*/lang/go1[0-9][0-9]}
 .MAKEFLAGS: IGNORE=
 .endif
+# Under qemu-user, python312 can finish staging without compiling the
+# standard library bytecode. Its port passes MAKE_JOBS_NUMBER to compileall.
+.if defined(QEMU_EMULATING) && ${.CURDIR:M*/lang/python312}
+MAKE_JOBS_NUMBER=1
+.endif
+.if defined(QEMU_EMULATING) && ${.CURDIR:M*/devel/gobject-introspection}
+CONFIGURE_ENV+= PYTHONFAULTHANDLER=1
+.endif
 EOF
   cp -f /usr/local/etc/poudriere.d/pkg.conf /usr/local/etc/pkg.conf
   cp -f /usr/local/etc/poudriere.d/pkg.conf /etc/pkg.conf
@@ -356,6 +364,9 @@ run_poudriere_build() {
   if [ -s "${error_list}" ]; then
     while IFS= read -r error_log; do
       echo "----- Poudriere error log: ${error_log} -----" >&2
+      # Thousands of missing bytecode entries can bury the first failure.
+      grep -Ei 'segmentation fault|fatal python error|core dumped|brokenprocesspool|signal [0-9]+' \
+        "${error_log}" | head -n 10 >&2 || true
       tail -n 1200 "${error_log}" >&2 || true
       echo "----- End Poudriere error log: ${error_log} -----" >&2
     done <"${error_list}"
@@ -1105,13 +1116,15 @@ publish_repository() {
       printf '%s\n' "${relative}" >>"${publish_upload}"
     fi
   done
+  # These S3 prefixes always denote directories. A trailing slash prevents
+  # rclone from probing the bare architecture key as a standalone object.
   if [ -s "${publish_same}" ]; then
     previous_kind=system
     [ "${STAGE}" != packages ] || previous_kind="packages/${PACKAGE_TRAIN}"
     if ! rclone copy --immutable --checksum --files-from-raw "${publish_same}" \
       --transfers 16 --retries 10 --low-level-retries 20 \
-      "R2:${R2_BUCKET}/${PREFIX}/artifacts/${previous_kind}/${PREVIOUS_FREESENSE_REPOSITORY}/${PACKAGE_ARCH}" \
-      "${RESULT}/${PACKAGE_ARCH}"; then
+      "R2:${R2_BUCKET}/${PREFIX}/artifacts/${previous_kind}/${PREVIOUS_FREESENSE_REPOSITORY}/${PACKAGE_ARCH}/" \
+      "${RESULT}/${PACKAGE_ARCH}/"; then
       echo "Server-side copy from the previous repository failed; uploading those files instead." >&2
       cat "${publish_same}" >>"${publish_upload}"
       : >"${publish_same}"
@@ -1120,7 +1133,7 @@ publish_repository() {
   if [ -s "${publish_upload}" ]; then
     rclone copy --immutable --checksum --files-from-raw "${publish_upload}" \
       --transfers 8 --multi-thread-streams 0 --retries 10 --low-level-retries 20 \
-      "${directory}" "${RESULT}/${PACKAGE_ARCH}"
+      "${directory}" "${RESULT}/${PACKAGE_ARCH}/"
   fi
   echo "Repository published: $(wc -l <"${publish_upload}" | tr -d ' ') uploaded," \
     "$(wc -l <"${publish_same}" | tr -d ' ') copied server-side from ${PREVIOUS_FREESENSE_REPOSITORY:-none}"
