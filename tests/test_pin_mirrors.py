@@ -143,8 +143,8 @@ class PinMirrorsTests(unittest.TestCase):
             mirror.mkdir()
             (mirror / "mirror-plan.json").write_text(json.dumps(PLAN), encoding="utf-8")
             (mirror / "mirror-plan.blob.json").write_text(json.dumps(BLOB), encoding="utf-8")
-            if datetime.now().astimezone() >= datetime.fromisoformat(pin["valid_until"].replace("Z", "+00:00")):
-                self.skipTest("the checked-in pin has expired; apply() is covered with an explicit time")
+            # Recording mirrors rewrites a temporary file without activating the pin.
+            # Exercise serialization even during an upstream snapshot outage.
             subprocess.run([sys.executable, str(ROOT / "scripts/pin_mirrors.py"), "--pin", str(pin_path),
                             "record", "--mirror", "amd64", str(mirror)], check=True)
             written = pin_path.read_text(encoding="utf-8")

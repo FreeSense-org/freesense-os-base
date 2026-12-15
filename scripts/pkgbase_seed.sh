@@ -15,7 +15,7 @@ EOC
 OSV=$(tar -xOf "$REPO_DIR/$ABI/$SNAP/packagesite.pkg" packagesite.yaml 2>/dev/null | grep -m1 -o '"FreeBSD_version":"[0-9]*"' | grep -o '[0-9][0-9]*' || true)
 [ -n "$OSV" ] || { echo "no osversion"; exit 1; }
 echo "ABI=$ABI OSVERSION=$OSV snapshot=$SNAP"
-P() { env ABI="$ABI" ASSUME_ALWAYS_YES=yes pkg --rootdir "$W/root" -o OSVERSION="$OSV" -o REPOS_DIR="$W/conf" -o IGNORE_OSVERSION=yes -o PKG_CACHEDIR="$W/cache" "$@"; }
+P() { env ABI="$ABI" ASSUME_ALWAYS_YES=yes /root/pkg-static --rootdir "$W/root" -o OSVERSION="$OSV" -o REPOS_DIR="$W/conf" -o IGNORE_OSVERSION=yes -o PKG_CACHEDIR="$W/cache" "$@"; }
 P update -f -r seed >/dev/null
 P rquery -a -r seed '%n' | sort | grep '^FreeBSD-' | grep -Ev '^FreeBSD-(set-|kernel-|src|tests)|-(dbg|tests|lib32|dbg-lib32)$|-(dbg|dev)-lib32$' > "$W/names"
 # FreeBSD-*-dev (headers/static libs) stays: the jail compiles ports.
@@ -23,6 +23,9 @@ wc -l < "$W/names"
 P install -y -r seed $(cat "$W/names") >"$W/install.log" 2>&1 || { tail -30 "$W/install.log"; exit 1; }
 tail -3 "$W/install.log"
 R=$W/root
+for file in bin/sh usr/bin/cc usr/include/sys/param.h; do
+  [ -s "$R/$file" ] || { echo "incomplete jail seed: missing $file" >&2; exit 1; }
+done
 # not part of a seed: package database and caches
 rm -rf "$R/var/db/pkg" "$R/var/cache/pkg" "$R/var/db/pkg.meta" 2>/dev/null || true
 # schg/uchg flags would block touch and later removal

@@ -18,9 +18,17 @@
     "session_token"
   ],
   "prefix": "v1",
+  "role_prefixes": {
+    "v2-download-writer": "v2",
+    "v2-mirror-writer": "pin",
+    "v2-optional-writer": "v2",
+    "v2-package-writer": "v2",
+    "v2-promote-writer": "v2",
+    "v2-system-writer": "v2"
+  },
   "region": "auto",
   "default_minimum_validity_seconds": 300,
-  "maximum_validity_seconds": 21600,
+  "maximum_validity_seconds": 86400,
   "roles": [
     "artifact-writer",
     "broker-smoke",
@@ -35,6 +43,12 @@
     "retention-build-reader",
     "retention-download-deleter",
     "retention-download-reader",
-    "retention-state-writer"
+    "retention-state-writer",
+    "v2-download-writer",
+    "v2-mirror-writer",
+    "v2-optional-writer",
+    "v2-package-writer",
+    "v2-promote-writer",
+    "v2-system-writer"
   ]
 }

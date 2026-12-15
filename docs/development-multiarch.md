@@ -189,13 +189,36 @@ FreeBSD stopped publishing `base.txz` (2026-10-18, distribution sets removed; Fr
 base as pkgbase). `pin.yml` therefore resolves the dated pkgbase repository tarball
 (`snapshots/PKGBASE-REPOS/16.0-CURRENT/{amd64,aarch64}/<YYYYMMDD>/`) and records its SHA-256
 from the `CHECKSUM.SHA256-<snapshot>` file next to it. The repository is unsigned, so that
-checksum is the trust anchor. Only one dated directory is kept upstream, which is why the pin
-stores the finished seed, not the repository.
+checksum is the trust anchor. Upstream rotates dated directories. The resolver selects the newest date
+shared by both pkgbase and both VM directories with matching revision and generation.
+It rejects dates older than the pinned snapshot. The pin stores the finished jail seed.
 
 `pin-target.yml` (job `jail_seed`) boots the pinned native worker VM and runs
-`scripts/pkgbase_seed.sh` there: it installs every `FreeBSD-*` package except `set-*`, `kernel-*`,
+`scripts/pkgbase_seed.sh` there. It installs every `FreeBSD-*` package except `set-*`, `kernel-*`,
 `src*`, tests, `-dbg` and lib32 into an empty root, normalises timestamps and member order, and packs
 `base.txz` (`xz -6`, single thread). The same repository gives a byte-identical seed. The seed is
 content-addressed like before (`jail_seed` blob, schema v4 unchanged) and carries
 `jail_seed.source` (`kind: pkgbase`, `snapshot`, `repo_url`, `repo_tar_sha256`). The worker
 streams it to the host with `run-vm.sh --receive-file`. Stable pins keep their existing `base.txz` objects.
+
+The seed job takes the host's `pkg-static` from the official pkg archive verified against
+the signed catalog for that architecture. It checks the archive again in the guest and
+uses the static binary directly against the empty root. This avoids implicit pkg bootstrap
+in the target directory.
+
+### Recovery after an upstream snapshot outage
+
+A late renewal uses the 14 days of ports history immediately preceding resolution.
+Its new 14-day window starts at resolution. An expired pin stays expired during the gap.
+An on-time renewal still starts at the previous boundary.
+
+When upstream has removed the dated images, an explicitly requested `pin.yml` run on
+`main` can set `reuse_snapshot=true` after expiry. Leave `force_refresh`,
+`security_rollover` and `archive_sources_only` off. Scheduled runs use fresh discovery.
+The recovery uses the previous FreeBSD source revision, mirrored VM and jail hashes on
+both architectures. It still verifies current signed catalogs, checks OSVERSION bounds,
+boots workers, evaluates ports and regenerates binary seeds. A missing blob, mismatched
+digest or incompatible catalog blocks renewal. Review the age and security suitability
+of the previous revision before requesting recovery. The existing pin workflow writes
+immutable inputs and requests automatic merging of its pin PR after CI. It does not
+change a sealed Stable lock.

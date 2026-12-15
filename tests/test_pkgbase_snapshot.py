@@ -1,60 +1,54 @@
-"""Exercise workflow selection when upstream retains multiple dated snapshots."""
-import os
+"""Dated FreeBSD snapshots on partially synchronized mirrors."""
 from pathlib import Path
-import shutil
-import subprocess
-import textwrap
+import sys
+import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from freebsd_snapshots import select
 
 
 class SnapshotSelectionTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.bash = shutil.which("bash")
-        source = (ROOT / ".github/workflows/pin.yml").read_text()
-        start = source.index("          pkgbase_snapshot() {")
-        end = source.index("\n          amd_checksum=", start)
-        cls.function = textwrap.dedent(source[start:end])
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.directory = Path(temp.name)
+        self.files = {}
+        self.repos = {"amd64": "repo/x", "arm64": "repo/y"}
+        self.images = {"amd64": "vm/x", "arm64": "vm/y"}
+        for arch, name in (("amd64", "amd64"), ("arm64", "arm64-aarch64")):
+            (self.directory / arch).mkdir()
+            for base, kind, ext in ((self.repos, "pkgbase-repo", ".tar"),
+                                    (self.images, "BASIC-CLOUDINIT", "-ufs.qcow2.xz")):
+                root = base[arch] + "/"
+                self.files[root] = '<a href="Latest/">'
+                for date in ("20261109", "20261117"):
+                    snapshot = date + "-abcdef123456-1234"
+                    self.files[root] += f'<a href="{date}/">'
+                    url = root + date + "/"
+                    checksum = "CHECKSUM.SHA256-" + snapshot
+                    self.files[url] = f'<a href="{checksum}">' * 2
+                    filename = f"FreeBSD-16.0-CURRENT-{name}-{kind}-{snapshot}{ext}"
+                    self.files[url + checksum] = f"SHA256 ({filename}) = {'a'*64}"
 
-    def selection(self, index, listing):
-        if not self.bash:
-            self.skipTest("requires bash")
-        script = "set -euo pipefail\nretry=()\n" + self.function + "\n" + r'''
-curl() {
-  if [[ $1 == https://example.test/ ]]; then
-    printf '%s' "$INDEX"
-  elif [[ $1 == https://example.test/20261117/ ]]; then
-    printf '%s' "$LISTING"
-  else
-    return 7
-  fi
-}
-pkgbase_snapshot https://example.test
-'''
-        return subprocess.run([self.bash, "-c", script], capture_output=True, text=True,
-                              env={**os.environ, "INDEX": index, "LISTING": listing})
+    def choose(self, minimum="20261109"):
+        return select(self.directory, self.repos, self.images, minimum, self.files.__getitem__)
 
-    def test_retained_snapshots_select_newest_dated_directory(self):
-        name = "CHECKSUM.SHA256-20261117-abcdef123456-1234"
-        result = self.selection('<a href="20261109/">old</a><a href="Latest/">alias</a>'
-                                '<a href="20261117/">new</a>', name)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), name)
+    def test_newest_complete(self):
+        self.assertEqual(self.choose(), "20261117-abcdef123456-1234")
 
-    def test_duplicate_links_do_not_make_snapshot_ambiguous(self):
-        name = "CHECKSUM.SHA256-20261117-abcdef123456-1234"
-        result = self.selection('<a href="20261117/"></a><a href="20261117/"></a>',
-                                name + " " + name)
-        self.assertEqual(result.returncode, 0, result.stderr)
+    def test_lagging_image(self):
+        self.files["vm/y/"] = '<a href="20261109/">'
+        self.assertTrue(self.choose().startswith("20261109"))
+        with self.assertRaises(ValueError):
+            self.choose("20261117")
 
-    def test_missing_or_ambiguous_snapshot_is_rejected(self):
-        cases = [('<a href="Latest/">alias</a>', ''),
-                 ('<a href="20261117/">new</a>', ''),
-                 ('<a href="20261117/">new</a>',
-                  'CHECKSUM.SHA256-20261117-abcdef123456-1234 '
-                  'CHECKSUM.SHA256-20261117-123456abcdef-1234')]
-        for index, listing in cases:
-            with self.subTest(index=index, listing=listing):
-                self.assertNotEqual(self.selection(index, listing).returncode, 0)
+    def test_ambiguous_or_mismatched(self):
+        for listing in ("", '<a href="CHECKSUM.SHA256-20261117-0123456789ab-1234">',
+                        self.files["repo/x/20261117/"] + '<a href="CHECKSUM.SHA256-20261117-0123456789ab-1234">'):
+            self.files["repo/x/20261117/"] = listing
+            self.assertTrue(self.choose().startswith("20261109"))
+
+    def test_missing_image_record(self):
+        self.files["vm/x/20261117/CHECKSUM.SHA256-20261117-abcdef123456-1234"] = ""
+        self.assertTrue(self.choose().startswith("20261109"))

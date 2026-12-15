@@ -64,18 +64,23 @@ jobs:
           set -euo pipefail
           common="${RUNNER_TEMP}/pin-common/common.json"
           target="${RUNNER_TEMP}/target"; mkdir -p "${target}"
-          for pair in 'package_catalog packagesite.pkg' 'worker_image_compressed worker.qcow2.xz'; do
-            set -- ${pair}; field=$1; file=$2
-            url=$(jq -er --arg arch "${ARCH}" ".targets[\$arch].${field}.url" "${common}")
-            sha=$(jq -er --arg arch "${ARCH}" ".targets[\$arch].${field}.sha256" "${common}")
+          fetch_input() {
             curl --proto '=https' --fail --location --silent --show-error --retry 5 --retry-all-errors \
-              "${url}" --output "${target}/${file}"
-            echo "${sha}  ${target}/${file}" | sha256sum -c -
-          done
-          xz -d "${target}/worker.qcow2.xz"
-          qemu-img convert -c -f qcow2 -O qcow2 -o compat=1.1,lazy_refcounts=off,cluster_size=65536 -S 4k \
-            "${target}/worker.qcow2" "${target}/worker.compact.qcow2"
-          mv "${target}/worker.compact.qcow2" "${target}/worker.qcow2"
+              "$1" --output "${target}/$2"
+            echo "$3  ${target}/$2" | sha256sum -c -
+          }
+          input_field() { jq -er --arg arch "${ARCH}" ".targets[\$arch].$1" "${common}"; }
+          fetch_input "$(input_field package_catalog.url)" packagesite.pkg "$(input_field package_catalog.sha256)"
+          if mirror=$(input_field worker_image_mirror); then
+            base=$(jq -er .public_base_url config/build-policy.json)
+            fetch_input "${base}/inputs/sha256/${mirror}" worker.qcow2 "${mirror}"
+          else
+            fetch_input "$(input_field worker_image_compressed.url)" worker.qcow2.xz "$(input_field worker_image_compressed.sha256)"
+            xz -d "${target}/worker.qcow2.xz"
+            qemu-img convert -c -f qcow2 -O qcow2 -o compat=1.1,lazy_refcounts=off,cluster_size=65536 -S 4k \
+              "${target}/worker.qcow2" "${target}/worker.compact.qcow2"
+            mv "${target}/worker.compact.qcow2" "${target}/worker.qcow2"
+          fi
           qemu-img check -f qcow2 "${target}/worker.qcow2"
           bash scripts/pin-worker-tools.sh --architecture "${ARCH}" --catalog "${target}/packagesite.pkg" \
             --freebsd-sha "$(jq -er .freebsd_source.commit "${common}")" \
@@ -304,17 +309,29 @@ jobs:
           inputs="${RUNNER_TEMP}/inputs"
           target="${RUNNER_TEMP}/target"; mkdir -p "${target}/serve"
           [[ $(jq -er --arg arch "${ARCH}" '.targets[$arch].jail_seed.kind' "${common}") == pkgbase ]]
+          if mirror=$(jq -er --arg arch "${ARCH}" '.targets[$arch].jail_seed.mirror' "${common}"); then
+            base=$(jq -er .public_base_url config/build-policy.json)
+            mkdir -p "${RUNNER_TEMP}/seed-out"
+            seed="${RUNNER_TEMP}/seed-out/base.txz"
+            curl --proto '=https' --fail --location --silent --show-error --retry 5 \
+              "${base}/inputs/sha256/${mirror}" --output "${seed}"
+            echo "${mirror}  ${seed}" | sha256sum -c -
+            tar -tJf "${seed}" >/dev/null
+            exit 0
+          fi
           url=$(jq -er --arg arch "${ARCH}" '.targets[$arch].jail_seed.url' "${common}")
           sha=$(jq -er --arg arch "${ARCH}" '.targets[$arch].jail_seed.sha256' "${common}")
           [[ ${sha} =~ ^[0-9a-f]{64}$ ]]
           curl --proto '=https' --fail --location --silent --show-error --retry 5 --retry-all-errors             "${url}" --output "${target}/serve/repo.tar"
           echo "${sha}  ${target}/serve/repo.tar" | sha256sum -c -
+          pkg_sha=$(python3 scripts/seed_pkg.py "${common}" "${ARCH}" "${inputs}" "${target}/serve/pkg.pkg")
+          [[ ${pkg_sha} =~ ^[0-9a-f]{64}$ ]]
           cp scripts/pkgbase_seed.sh "${target}/serve/pkgbase_seed.sh"
           pkg_arch=amd64; [[ ${ARCH} == arm64 ]] && pkg_arch=aarch64
           image_sha=$(jq -er .sha256 "${inputs}/worker.qcow2.blob.json")
           mkdir -p "${HOME}/.cache/freesense-build/images"
           cp -f "${inputs}/worker.qcow2" "${HOME}/.cache/freesense-build/images/${image_sha}.qcow2"
-          { printf '#!/bin/sh\nREPO_SHA256=%s\nPKG_ARCH=%s\n' "${sha}" "${pkg_arch}"
+          { printf '#!/bin/sh\nREPO_SHA256=%s\nPKG_ARCH=%s\nPKG_SHA256=%s\n' "${sha}" "${pkg_arch}" "${pkg_sha}"
             tail -n +2 scripts/runner/pkgbase-seed-guest.sh; } >"${target}/seed-guest.sh"
           scripts/runner/run-vm.sh --host-architecture "${ARCH}" --image-sha256 "${image_sha}" \
             --script "${target}/seed-guest.sh" --timeout 9000 --vcpus auto --memory-mib auto \

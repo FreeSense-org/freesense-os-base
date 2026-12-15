@@ -24,6 +24,30 @@
       "date": "2026-10-17",
       "reason": "Withdrawn before release: the candidate upgrade test showed that the changed Optional Packages and Status Monitoring kept their old versions, so updated systems did not get the fixes. Never sealed or published.",
       "superseded_by": "1.1.9"
+    },
+    {
+      "release": "1.1.13",
+      "date": "2026-11-17",
+      "reason": "Withdrawn before release: the incomplete candidate was cancelled to regenerate the FreeBSD pin and frozen mirrors. Never sealed or published to Stable.",
+      "superseded_by": "1.1.14"
+    },
+    {
+      "release": "1.1.14",
+      "date": "2026-11-19",
+      "reason": "Cancelled candidate: available evidence could not establish the pre-build cancellation exception for every architecture. Never sealed or published to Stable.",
+      "superseded_by": "1.1.15"
+    },
+    {
+      "release": "1.1.15",
+      "date": "2026-11-20",
+      "reason": "Candidate failed applying the OpenZFS source patch on both architectures. The corrected patch ships in 1.1.16 with the same FreeBSD pin and frozen mirrors. Never sealed or published to Stable.",
+      "superseded_by": "1.1.16"
+    },
+    {
+      "release": "1.1.16",
+      "date": "2026-11-27",
+      "reason": "Candidate failed publishing the arm64 System repository: the 10-hour emulated build outlived its 5h45m upload credential. Same sources, pin and mirrors ship in 1.1.17. Never sealed or published to Stable.",
+      "superseded_by": "1.1.17"
     }
   ]
 }

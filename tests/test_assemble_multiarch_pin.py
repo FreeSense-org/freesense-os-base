@@ -52,6 +52,16 @@ def fixture():
 
 
 class AssembleTests(unittest.TestCase):
+    def test_recovery_binds_both_mirrored_inputs(self):
+        common, reports = fixture()
+        common["targets"] = {arch: {"worker_image_mirror": report["worker_image"]["sha256"],
+                                    "jail_seed": {"mirror": report["jail_seed"]["sha256"]}}
+                             for arch, report in reports.items()}
+        module.assemble(common, reports)
+        reports["arm64"]["jail_seed"] = item("a")
+        with self.assertRaisesRegex(ValueError, "arm64 recovered inputs changed"):
+            module.assemble(common, reports)
+
     def test_selects_maximin_candidate_and_architecture_specific_seeds(self):
         common, reports = fixture(); commits = ["1" * 40, "2" * 40]
         common["ports_candidates"] = [{"commit": commits[0], "committed_at":"2026-09-10T00:00:00Z"},

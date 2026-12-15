@@ -83,6 +83,11 @@ def assemble(common: dict, reports: dict[str, dict]) -> dict:
         target = {"ready": True, "abi": abi}
         for field in ("jail_seed", "package_catalog", "binary_seed", "worker_image", "worker_tools"):
             target[field] = blob(report.get(field), f"{arch} {field}")
+        expected = common.get("targets", {}).get(arch, {})
+        if "worker_image_mirror" in expected and (
+                target["worker_image"]["sha256"] != expected["worker_image_mirror"]
+                or target["jail_seed"]["sha256"] != expected["jail_seed"]["mirror"]):
+            raise ValueError(f"{arch} recovered inputs changed during pinning")
         if (evidence.get("worker_image_sha256") != target["worker_image"]["sha256"]
                 or evidence.get("worker_tools_sha256") != target["worker_tools"]["sha256"]
                 or evidence.get("requirements_sha256") != target["binary_seed"].get("requirements_sha256")):
