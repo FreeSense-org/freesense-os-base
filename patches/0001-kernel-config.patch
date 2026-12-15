@@ -16,7 +16,7 @@ new file mode 100644
 index 00000000000..4808b98a3da
 --- /dev/null
 +++ b/sys/amd64/conf/pfSense-DEBUG
-@@ -0,0 +1,203 @@
+@@ -0,0 +1,202 @@
 +include		GENERIC
 +
 +nooptions	KDB_TRACE
@@ -114,7 +114,6 @@ index 00000000000..4808b98a3da
 +device		if_bridge
 +device		carp
 +device		lagg
-+device		vte
 +
 +# IP/IPFW
 +options 	IPFIREWALL_DEFAULT_TO_ACCEPT
@@ -249,7 +248,7 @@ new file mode 100644
 index 00000000000..4080df2dee2
 --- /dev/null
 +++ b/sys/arm64/conf/pfSense
-@@ -0,0 +1,179 @@
+@@ -0,0 +1,178 @@
 +include		GENERIC
 +# release kernel: GENERIC on main pulls in std.debug (INVARIANTS, WITNESS)
 +include		"../../conf/std.nodebug"
@@ -352,7 +351,6 @@ index 00000000000..4080df2dee2
 +device		if_bridge
 +device		carp
 +device		lagg
-+device		vte
 +device		vxlan
 +
 +# IP/IPFW
