@@ -310,6 +310,12 @@ PKG_ENV+= IGNORE_OSVERSION=yes
 .if defined(QEMU_EMULATING) && ${.CURDIR:M*/lang/python312}
 MAKE_JOBS_NUMBER=1
 .endif
+# flashrom 1.6.0's unit tests do not compile against cmocka 2.0.4. Upstream
+# fixed that in flashrom 1.8.0, after the ports commit of the amd64 mirror. The
+# tests are never installed. Drop this once every mirror has flashrom 1.8.0.
+.if ${.CURDIR:M*/sysutils/flashrom}
+MESON_ARGS+= -Dtests=disabled
+.endif
 .if defined(QEMU_EMULATING) && ${.CURDIR:M*/devel/gobject-introspection}
 CONFIGURE_ENV+= PYTHONFAULTHANDLER=1
 .endif
