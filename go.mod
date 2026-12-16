@@ -1,3 +1,3 @@
 module github.com/FreeSense-org/freesense-os-base
 
-go 1.26.5
+go 1.27.5

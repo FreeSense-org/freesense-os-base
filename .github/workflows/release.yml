@@ -68,7 +68,7 @@ jobs:
       ready: ${{ steps.gate.outputs.ready }}
       target: ${{ steps.gate.outputs.target }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: gate
         name: Require an upstream publication and complete release pair
         env:
@@ -122,8 +122,8 @@ jobs:
     runs-on: ubuntu-24.04
     environment: channel-publisher
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod, cache: false}
       - run: go build -trimpath -o "${RUNNER_TEMP}/fsbuild" ./cmd/fsbuild
       - name: Prepare channel signing key
@@ -156,8 +156,8 @@ jobs:
     runs-on: ubuntu-24.04
     environment: channel-publisher
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod, cache: false}
       - run: go build -trimpath -o "${RUNNER_TEMP}/fsbuild" ./cmd/fsbuild
       - name: Prepare canonical download documents
@@ -275,8 +275,8 @@ jobs:
       cloud_ufs_virtual_size_gib: ${{ steps.plan.outputs.cloud_ufs_virtual_size_gib }}
       cloud_zfs_virtual_size_gib: ${{ steps.plan.outputs.cloud_zfs_virtual_size_gib }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod, cache: false}
       - name: Read signed selected channel
         env:
@@ -641,8 +641,8 @@ jobs:
       (needs.iso-plan.outputs.cloud_enabled != 'true' ||
        (needs.cloud-ufs.result == 'success' && needs.cloud-zfs.result == 'success'))
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod, cache: false}
       - run: go build -trimpath -o "${RUNNER_TEMP}/fsbuild" ./cmd/fsbuild
       - name: Prepare release document
@@ -671,7 +671,7 @@ jobs:
             --output "${RUNNER_TEMP}/${{ needs.iso-plan.outputs.channel }}.json"
       - name: Retain verified immutable release document for the pair gate
         if: inputs.suppress_publication
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: multiarch-release-${{ needs.iso-plan.outputs.target }}
           path: ${{ runner.temp }}/${{ needs.iso-plan.outputs.channel }}.json

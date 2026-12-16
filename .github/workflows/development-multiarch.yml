@@ -47,7 +47,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || vars.MULTIARCH_DEVELOPMENT_ENABLED == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Require a structurally complete v4 pin
         run: |
           python3 - <<'PY'
@@ -70,8 +70,8 @@ jobs:
     outputs:
       report: ${{ steps.report.outputs.report }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod, cache: false}
       - name: Prepare native capability probe
         run: |
@@ -106,7 +106,7 @@ jobs:
           report = Path(os.environ['RUNNER_TEMP']) / 'arm-probe.json'
           print('report=' + json.dumps(json.loads(report.read_text()) if report.exists() else {}, separators=(',', ':')))
           PY
-      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: multiarch-arm-capability
@@ -150,8 +150,8 @@ jobs:
             echo "image_host=${IMAGE_HOST}"
             echo "publication_enabled=${PUBLICATION_ENABLED}"
           } >>"${GITHUB_OUTPUT}"
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod, cache: false}
       - run: go build -trimpath -o "${RUNNER_TEMP}/fsbuild" ./cmd/fsbuild
       - name: Acquire frozen cycle coordinator
@@ -254,7 +254,7 @@ jobs:
               for component in ("system", "packages"):
                   print(f"{arch}_{component}=" + json.dumps(plan["targets"][arch][component], separators=(",", ":")))
           PY
-      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: multiarch-plan
           path: |
@@ -414,7 +414,7 @@ jobs:
     outputs:
       due: ${{ steps.decide.outputs.due }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Download this run's plan
         env: {GH_TOKEN: '${{ github.token }}'}
         run: gh run download "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" --name multiarch-plan --dir "${RUNNER_TEMP}/plan"
@@ -458,7 +458,7 @@ jobs:
     environment: channel-publisher
     permissions: {actions: read, contents: read}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Download this run's exact plan
         env: {GH_TOKEN: '${{ github.token }}'}
         run: |
@@ -475,7 +475,7 @@ jobs:
             --run-attempt "${GITHUB_RUN_ATTEMPT}" \
             --pair-reservation "${RUNNER_TEMP}/plan/pair-generation.json" \
             --output "${RUNNER_TEMP}/multiarch-repositories.json"
-      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: multiarch-repositories-verification
           path: ${{ runner.temp }}/multiarch-repositories.json
@@ -490,7 +490,7 @@ jobs:
     environment: channel-publisher
     permissions: {actions: read, contents: read}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Download this run's exact plan and release documents
         env: {GH_TOKEN: '${{ github.token }}'}
         run: |
@@ -509,7 +509,7 @@ jobs:
             --run-attempt "${GITHUB_RUN_ATTEMPT}" \
             --pair-reservation "${RUNNER_TEMP}/plan/pair-generation.json" \
             --output "${RUNNER_TEMP}/multiarch-canary.json"
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod, cache: false}
       - name: Prepare the signed authoritative completion document locally
         env: {SIGNING_KEY: '${{ secrets.FREESENSE_PKG_SIGNING_KEY }}'}
@@ -525,13 +525,13 @@ jobs:
             --arm64-release "${RUNNER_TEMP}/arm64/devel.json" \
             --private-key "${RUNNER_TEMP}/channel.key" \
             --output "${RUNNER_TEMP}/multiarch-release.json"
-      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: multiarch-canary-verification
           path: ${{ runner.temp }}/multiarch-canary.json
           if-no-files-found: error
           retention-days: 30
-      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: multiarch-authoritative-completion
           path: ${{ runner.temp }}/multiarch-release.json

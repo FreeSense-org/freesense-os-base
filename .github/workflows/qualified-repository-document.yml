@@ -14,8 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     environment: channel-publisher
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod, cache: false}
       - run: go build -trimpath -o "${RUNNER_TEMP}/fsbuild" ./cmd/fsbuild
       - name: Prepare exact signed architecture-qualified repository document
@@ -59,7 +59,7 @@ jobs:
             --architecture "${ARCH}" --package-arch "${package_arch}" --private-key "${key}" \
             "${preserve[@]}" \
             --output "${RUNNER_TEMP}/repository/repos.${package_arch}.manifest.json"
-      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: multiarch-repository-${{ inputs.architecture }}
           path: ${{ runner.temp }}/repository
