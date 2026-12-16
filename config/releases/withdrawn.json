@@ -54,6 +54,12 @@
       "date": "2026-12-16",
       "reason": "Candidate cancelled while it was building; its FreeBSD pin has since expired. 1.1.18 uses a newer pin and adds later security updates. Never sealed or published to Stable.",
       "superseded_by": "1.1.18"
+    },
+    {
+      "release": "1.1.18",
+      "date": "2026-12-16",
+      "reason": "Never built: its arm64 packages would have missed the security releases of strongSwan, OpenVPN and syslog-ng. 1.1.19 has them on both architectures. Never sealed or published to Stable.",
+      "superseded_by": "1.1.19"
     }
   ]
 }
