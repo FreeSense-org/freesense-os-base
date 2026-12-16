@@ -48,6 +48,12 @@
       "date": "2026-11-27",
       "reason": "Candidate failed publishing the arm64 System repository: the 10-hour emulated build outlived its 5h45m upload credential. Same sources, pin and mirrors ship in 1.1.17. Never sealed or published to Stable.",
       "superseded_by": "1.1.17"
+    },
+    {
+      "release": "1.1.17",
+      "date": "2026-12-16",
+      "reason": "Candidate cancelled while it was building; its FreeBSD pin has since expired. 1.1.18 uses a newer pin and adds later security updates. Never sealed or published to Stable.",
+      "superseded_by": "1.1.18"
     }
   ]
 }
