@@ -60,6 +60,12 @@
       "date": "2026-12-16",
       "reason": "Never built: its arm64 packages would have missed the security releases of strongSwan, OpenVPN and syslog-ng. 1.1.19 has them on both architectures. Never sealed or published to Stable.",
       "superseded_by": "1.1.19"
+    },
+    {
+      "release": "1.1.19",
+      "date": "2026-12-17",
+      "reason": "Candidate failed building the amd64 System: flashrom 1.8.0 stopped at configure because git is not in the build jail. Same sources, pin and mirrors ship in 1.1.20 with the build fix. Never sealed or published to Stable.",
+      "superseded_by": "1.1.20"
     }
   ]
 }

@@ -1,0 +1,31 @@
+{
+  "schema_version": "freesense.release-lock/v1",
+  "release": "1.1.20",
+  "product_version": "1.1.20-RELEASE",
+  "package_train": "1.1",
+  "sealed": true,
+  "source_sha": "4b3228d7f797adf0f42493b1bce1a427b586fe2b",
+  "system_ports_sha": "5a391e03b32e2b1926a43f4c4f6a7de1ac55fe57",
+  "packages_sha": "e471cb0bd9d0ef2eb811536b3686194e197ca205",
+  "freebsd_source_sha": "29168dee2841498902c0632be6ef0914b791fe28",
+  "freebsd_ports_sha": "c946dc2f5030b5e922bc3e2ed78f42b9575244bb",
+  "freebsd_osversion": 1600033,
+  "jail_object": "inputs/sha256/d584ce3ff29db332ded37feb3ba817a7879ea7ba2190f732cfaee146e29f8207",
+  "worker_image_sha256": "cae9d11c7a65ed003f6ed18dcd05983fb823201e4aac56a2ab76b709a09ab02e",
+  "worker_tools_sha256": "22db6b952477314296041eafce7aa90b67323df5c2cc206ef5a41c5d410594e5",
+  "arm64": {
+    "jail_object": "inputs/sha256/70b664d594b9fe86e30c2251ce76c461f5bee0cd141a703f5b5d5af8e8fc9c4b"
+  },
+  "notes": [
+    {"type": "security", "title": "Supersedes 1.1.12 with all security and package updates prepared since then; 1.1.12 is not withdrawn."},
+    {"type": "other", "title": "Withdraws 1.1.13 to 1.1.19. None of them was finished or reached Stable."},
+    {"type": "security", "title": "VPN: firewall rules from a RADIUS server are enforced again; a login with invalid rules, or a certificate status (OCSP) that cannot be verified, is refused."},
+    {"type": "security", "title": "SNMP: the default user is read-only and needs its password. Check your monitoring after the update."},
+    {"type": "security", "title": "ACME: secrets no longer reach the system log. Replace your DNS provider credentials if you send logs to another server."},
+    {"type": "security", "title": "Web Gateway: clients cannot open the firewall itself through the proxy. Add its name to the always allowed domains to permit it."},
+    {"type": "package", "title": "OpenVPN client export: Windows installers 2.7.10 need Windows 10 or later. FreeRADIUS 3.2.11 no longer has Microsoft Statement of Health."},
+    {"type": "security", "title": "Account changes end earlier WebUI sessions, HTTPS alias feeds verify certificates, and DNS custom configuration needs its own privilege."},
+    {"type": "fix", "title": "PPPoE uses the saved RADIUS NAS IP address and accounting interval; the kernel memory status works on FreeBSD 16."},
+    {"type": "other", "title": "Before updating: export a configuration backup, keep console access, and review RADIUS rules, alias feeds with a private CA and DNS privileges."}
+  ]
+}
