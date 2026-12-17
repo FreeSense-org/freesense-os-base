@@ -79,19 +79,11 @@
     },
     "9dd7d981b1e2aa67d6465550041698014ca49e05": {
       "format": "freesense.git-bare-shallow-tar/v1",
-      "object": "inputs/sha256/504f40e3e34c3f4c02a4386ff279f739f40f6ea74a7e843bd161dd0f8cd0fd5e",
+      "object": "inputs/sha256/e1e502061519112752756d0992ab218833639aa5afb9371a6b6f33f3517e96cf",
       "ref": "refs/heads/main",
       "repository": "freebsd/freebsd-ports",
-      "sha256": "504f40e3e34c3f4c02a4386ff279f739f40f6ea74a7e843bd161dd0f8cd0fd5e",
-      "size": 123555840
-    },
-    "a7f718132be783c2c63e2b1eb834538b60239d1b": {
-      "format": "freesense.git-bare-shallow-tar/v1",
-      "object": "inputs/sha256/47f4b87f128d53ece569e5e0f77c02d852b8c4113113ce2ff1284f0782259844",
-      "ref": "refs/heads/main",
-      "repository": "freebsd/freebsd-ports",
-      "sha256": "47f4b87f128d53ece569e5e0f77c02d852b8c4113113ce2ff1284f0782259844",
-      "size": 123719680
+      "sha256": "e1e502061519112752756d0992ab218833639aa5afb9371a6b6f33f3517e96cf",
+      "size": 123514880
     },
     "c946dc2f5030b5e922bc3e2ed78f42b9575244bb": {
       "format": "freesense.git-bare-shallow-tar/v1",
@@ -100,6 +92,14 @@
       "repository": "freebsd/freebsd-ports",
       "sha256": "6f0e1d315653ac6057ade7d7df6b942c2654bb794173d27cbbca91e7140b8e22",
       "size": 123801600
+    },
+    "f3aaa25abede1af31aa04c76985da755f5841d31": {
+      "format": "freesense.git-bare-shallow-tar/v1",
+      "object": "inputs/sha256/8444400a48f75f5301255589a1ddab556f4ff611567963f29d1ec891294a9701",
+      "ref": "refs/heads/main",
+      "repository": "freebsd/freebsd-ports",
+      "sha256": "8444400a48f75f5301255589a1ddab556f4ff611567963f29d1ec891294a9701",
+      "size": 123607040
     }
   },
   "targets": {
@@ -464,12 +464,13 @@
         }
       },
       "mirror": {
-        "fingerprint": "cdc066d3fc8be88973ea80a550034e61d8ee9d107994a66b16d9628e7e01da0c",
-        "object": "inputs/sha256/6878c3db0a968fbb33032ad5fe1f3d167e8b1a0a88553543d31ebd24c14bd564",
+        "fingerprint": "29cfadb80a5dbc28b9e263bcfef4d42f868c5acf90bfef87265fa4ccd3de6d36",
+        "object": "inputs/sha256/43be1578618c92b1d32468ccb6dcc00ced0fb11140638ef71ca6678112835820",
         "overlay_origins": [
           "devel/FreeSense-composer-deps",
           "devel/php-FreeSense-module",
           "dns/FreeSense-pkg-bind",
+          "dns/unbound",
           "emulators/FreeSense-pkg-Open-VM-Tools",
           "emulators/FreeSense-pkg-Qemu-Guest-Agent",
           "emulators/open-vm-tools",
@@ -498,6 +499,7 @@
           "net/FreeSense-pkg-ntopng",
           "net/FreeSense-pkg-udpbroadcastrelay",
           "net/filterdns",
+          "net/freeradius3",
           "net/haproxy",
           "security/FreeSense",
           "security/FreeSense-pkg-CrowdSec",
@@ -507,9 +509,11 @@
           "security/FreeSense-pkg-openvpn-client-export",
           "security/FreeSense-pkg-suricata",
           "security/FreeSense-system",
+          "security/openvpn",
           "security/openvpn-client-export",
           "security/php-openssl_x509_crl",
           "security/phpseclib",
+          "security/strongswan",
           "sysutils/FreeSense-Status_Monitoring",
           "sysutils/FreeSense-cloud-init",
           "sysutils/FreeSense-default-config",
@@ -536,9 +540,10 @@
           "sysutils/wrapalixresetbutton",
           "www/FreeSense-pkg-WebGateway",
           "www/FreeSense-pkg-WebGateway-AV",
-          "www/adguardhome-bin"
+          "www/adguardhome-bin",
+          "www/nginx"
         ],
-        "ports_commit": "a7f718132be783c2c63e2b1eb834538b60239d1b"
+        "ports_commit": "f3aaa25abede1af31aa04c76985da755f5841d31"
       },
       "package_catalog": {
         "created": false,
@@ -553,12 +558,13 @@
       "ready": true,
       "train_mirrors": {
         "1.1": {
-          "fingerprint": "277cc554fdc073268a95e078341bfe8eaab9faa50c93a2a449203bde3248fc47",
-          "object": "inputs/sha256/fc974f129ed5907d219db347ff3fcb1eeb9b5863d8386f616c866f460ba60fe8",
+          "fingerprint": "a933e1456210e4ba54a7edeb7ae717f79dc579a87f921ca8bbc18c2765e51a5d",
+          "object": "inputs/sha256/3d710ee271cf72e6720dae8caa07a303efb74a9703e0888711d75fa04062adbb",
           "overlay_origins": [
             "devel/FreeSense-composer-deps",
             "devel/php-FreeSense-module",
             "dns/FreeSense-pkg-bind",
+            "dns/unbound",
             "emulators/FreeSense-pkg-Open-VM-Tools",
             "emulators/open-vm-tools",
             "ftp/FreeSense-pkg-tftpd",
@@ -586,6 +592,7 @@
             "net/FreeSense-pkg-ntopng",
             "net/FreeSense-pkg-udpbroadcastrelay",
             "net/filterdns",
+            "net/freeradius3",
             "net/haproxy",
             "security/FreeSense",
             "security/FreeSense-pkg-CrowdSec",
@@ -595,9 +602,11 @@
             "security/FreeSense-pkg-openvpn-client-export",
             "security/FreeSense-pkg-suricata",
             "security/FreeSense-system",
+            "security/openvpn",
             "security/openvpn-client-export",
             "security/php-openssl_x509_crl",
             "security/phpseclib",
+            "security/strongswan",
             "sysutils/FreeSense-Status_Monitoring",
             "sysutils/FreeSense-cloud-init",
             "sysutils/FreeSense-default-config",
@@ -618,13 +627,15 @@
             "sysutils/minicron",
             "sysutils/qstats",
             "sysutils/ssh_tunnel_shell",
+            "sysutils/syslog-ng",
             "sysutils/voucher",
             "sysutils/wrapalixresetbutton",
             "www/FreeSense-pkg-WebGateway",
             "www/FreeSense-pkg-WebGateway-AV",
-            "www/adguardhome-bin"
+            "www/adguardhome-bin",
+            "www/nginx"
           ],
-          "ports_commit": "a7f718132be783c2c63e2b1eb834538b60239d1b"
+          "ports_commit": "f3aaa25abede1af31aa04c76985da755f5841d31"
         }
       },
       "worker_image": {
@@ -1141,12 +1152,13 @@
         }
       },
       "mirror": {
-        "fingerprint": "ab69ad378f0ec98b79e06e63f4570104650c3cbf2b8adcbed9b6419497c61281",
-        "object": "inputs/sha256/18a16a3ced4e168fb24e16668a147422c6407526e8f038665a1c7ee864302509",
+        "fingerprint": "597d2f233ad559c917be9c80c4d2fd0fcd7f24cc2962f108fec60d4d780361cd",
+        "object": "inputs/sha256/06a0d082067bd2cf9aa62a80dcff319dad0f7f99dbfb03b44779085e72067130",
         "overlay_origins": [
           "devel/FreeSense-composer-deps",
           "devel/php-FreeSense-module",
           "dns/FreeSense-pkg-bind",
+          "dns/unbound",
           "emulators/FreeSense-pkg-Open-VM-Tools",
           "emulators/FreeSense-pkg-Qemu-Guest-Agent",
           "emulators/open-vm-tools",
@@ -1175,6 +1187,7 @@
           "net/FreeSense-pkg-ntopng",
           "net/FreeSense-pkg-udpbroadcastrelay",
           "net/filterdns",
+          "net/freeradius3",
           "net/haproxy",
           "security/FreeSense",
           "security/FreeSense-pkg-CrowdSec",
@@ -1184,9 +1197,11 @@
           "security/FreeSense-pkg-openvpn-client-export",
           "security/FreeSense-pkg-suricata",
           "security/FreeSense-system",
+          "security/openvpn",
           "security/openvpn-client-export",
           "security/php-openssl_x509_crl",
           "security/phpseclib",
+          "security/strongswan",
           "sysutils/FreeSense-Status_Monitoring",
           "sysutils/FreeSense-cloud-init",
           "sysutils/FreeSense-default-config",
@@ -1213,7 +1228,8 @@
           "sysutils/wrapalixresetbutton",
           "www/FreeSense-pkg-WebGateway",
           "www/FreeSense-pkg-WebGateway-AV",
-          "www/adguardhome-bin"
+          "www/adguardhome-bin",
+          "www/nginx"
         ],
         "ports_commit": "9dd7d981b1e2aa67d6465550041698014ca49e05"
       },
@@ -1230,12 +1246,13 @@
       "ready": true,
       "train_mirrors": {
         "1.1": {
-          "fingerprint": "8d80ad689d1877db0cb57c2a45b230b1e668fbe65d4010a140fba2af5e58976b",
-          "object": "inputs/sha256/6172fe2d5a241cd15a48c5624d2223ee904bf4f3bb7b79397a81c682a62ff5c3",
+          "fingerprint": "f1ff0aa53d81f4b422c1825de046d434a381fdbcc3b6a0e297cc79f3b4b3ed82",
+          "object": "inputs/sha256/77cf7de69871dcac31e6c80458b8685aa92cd9d1c978a8bc83dd4d444a2722a2",
           "overlay_origins": [
             "devel/FreeSense-composer-deps",
             "devel/php-FreeSense-module",
             "dns/FreeSense-pkg-bind",
+            "dns/unbound",
             "emulators/FreeSense-pkg-Open-VM-Tools",
             "emulators/open-vm-tools",
             "ftp/FreeSense-pkg-tftpd",
@@ -1263,6 +1280,7 @@
             "net/FreeSense-pkg-ntopng",
             "net/FreeSense-pkg-udpbroadcastrelay",
             "net/filterdns",
+            "net/freeradius3",
             "net/haproxy",
             "security/FreeSense",
             "security/FreeSense-pkg-CrowdSec",
@@ -1272,9 +1290,11 @@
             "security/FreeSense-pkg-openvpn-client-export",
             "security/FreeSense-pkg-suricata",
             "security/FreeSense-system",
+            "security/openvpn",
             "security/openvpn-client-export",
             "security/php-openssl_x509_crl",
             "security/phpseclib",
+            "security/strongswan",
             "sysutils/FreeSense-Status_Monitoring",
             "sysutils/FreeSense-cloud-init",
             "sysutils/FreeSense-default-config",
@@ -1295,11 +1315,13 @@
             "sysutils/minicron",
             "sysutils/qstats",
             "sysutils/ssh_tunnel_shell",
+            "sysutils/syslog-ng",
             "sysutils/voucher",
             "sysutils/wrapalixresetbutton",
             "www/FreeSense-pkg-WebGateway",
             "www/FreeSense-pkg-WebGateway-AV",
-            "www/adguardhome-bin"
+            "www/adguardhome-bin",
+            "www/nginx"
           ],
           "ports_commit": "9dd7d981b1e2aa67d6465550041698014ca49e05"
         }
