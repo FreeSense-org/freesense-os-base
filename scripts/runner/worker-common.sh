@@ -311,10 +311,18 @@ PKG_ENV+= IGNORE_OSVERSION=yes
 MAKE_JOBS_NUMBER=1
 .endif
 # flashrom 1.6.0's unit tests do not compile against cmocka 2.0.4. Upstream
-# fixed that in flashrom 1.8.0, after the ports commit of the amd64 mirror. The
-# tests are never installed. Drop this once every mirror has flashrom 1.8.0.
+# fixed that in flashrom 1.8.0. The tests are never installed.
+# flashrom 1.8.0 looks for git at configure time and stops when it is missing,
+# as in a clean Poudriere jail. FreeBSD's port turns that off since ports
+# 1947cbabf6b0 (2026-12-14); mirrors cut at an earlier commit need it here.
+# 1.6.0 has no such option, so it is set only when the port is not 1.6.
+# Drop this block once every mirror's ports commit has 1947cbabf6b0.
 .if ${.CURDIR:M*/sysutils/flashrom}
 MESON_ARGS+= -Dtests=disabled
+_FS_FLASHROM_16!= /usr/bin/grep -c 'flashrom-v1\.6\.' ${.CURDIR}/distinfo 2>/dev/null || true
+.  if ${_FS_FLASHROM_16} == "0"
+MESON_ARGS+= -Duse_git_version=disabled
+.  endif
 .endif
 .if defined(QEMU_EMULATING) && ${.CURDIR:M*/devel/gobject-introspection}
 CONFIGURE_ENV+= PYTHONFAULTHANDLER=1
