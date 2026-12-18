@@ -417,13 +417,34 @@ const ROLE_DEFINITIONS = Object.freeze({
     environments: ["publish-2.0"],
     workflow: "mirror-2.0",
     bucket: "packages2",
-    actions: ["GetObject", "HeadObject", "PutObject", "DeleteObjects"],
+    actions: ["GetObject", "HeadObject", "ListObjectsV2", "PutObject", "DeleteObjects"],
     ttlSeconds: 30 * 60,
     prefixPaths() {
-      return [`${V2_MIRROR_ROOT}/sets/`, `${V2_MIRROR_ROOT}/builder-image/`];
+      // staging/: only to delete the staged packages of a base set it prunes.
+      return [`${V2_MIRROR_ROOT}/sets/`, `${V2_MIRROR_ROOT}/builder-image/`, `${V2_MIRROR_ROOT}/staging/`];
     },
     objectPaths() {
       return [`${V2_MIRROR_ROOT}/current.json`, `${V2_MIRROR_ROOT}/index.json`];
+    },
+  },
+  // The 2.0 package farm stages every package the moment poudriere finishes it
+  // (the farm job of v2-pin.yml, on the shared runner, environment stage-2.0),
+  // so a run that stops - failed, cancelled, timed out or crashed - loses
+  // nothing and the next run skips what is staged. Add and list only, below
+  // pin/freebsd-16-amd64/staging/: no delete, no pointer, and nothing a build or
+  // a device reads (they read only farms signed by the GitHub-hosted signing job).
+  "v2-farm-stager": {
+    ref: V2_REF,
+    builder: true,
+    builderOnly: true,
+    prefix: V2_MIRROR_PREFIX,
+    environments: ["stage-2.0"],
+    workflow: "mirror-2.0",
+    bucket: "packages2",
+    actions: ["HeadObject", "ListObjectsV2", "PutObject"],
+    ttlSeconds: 30 * 60,
+    prefixPaths() {
+      return [`${V2_MIRROR_ROOT}/staging/`];
     },
   },
   "v2-download-writer": {
@@ -938,7 +959,9 @@ function authorizeRole(claims, role) {
     ? ["github-hosted", "self-hosted"]
     : role === "pin-writer"
       ? ["github-hosted", "self-hosted"]
-      : ["github-hosted"];
+      : role === "v2-farm-stager"
+        ? ["self-hosted"]
+        : ["github-hosted"];
   // Only a role marked `builder` has a second home; its binding then is that
   // repository's main branch and its own workflow files, nothing mixed.
   const fromBuilder = definition.builder === true &&
@@ -949,6 +972,7 @@ function authorizeRole(claims, role) {
   const subjectPrefix = source?.subjectPrefix ?? GITHUB_SUBJECT_PREFIX;
   const boundRef = source?.ref ?? definition.ref ?? MAIN_REF;
   if (
+    (definition.builderOnly === true && !fromBuilder) ||
     claims.repository !== repository ||
     claims.repository_id !== repositoryId ||
     claims.repository_owner_id !== GITHUB_REPOSITORY_OWNER_ID ||

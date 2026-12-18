@@ -940,14 +940,14 @@ describe("identity boundaries", () => {
 describe("2.0 publisher identity", () => {
   const PKG2_BUCKET = "freesense-pkg2";
   const v2Env = Object.freeze({ ...env, R2_PKG2_BUCKET: PKG2_BUCKET });
-  const v2Roles = ["v2-package-writer", "v2-optional-writer", "v2-system-writer", "v2-promote-writer", "v2-download-writer", "v2-mirror-writer"];
+  const v2Roles = ["v2-package-writer", "v2-optional-writer", "v2-system-writer", "v2-promote-writer", "v2-download-writer", "v2-mirror-writer", "v2-farm-stager"];
   const v2Workflow = (role) => role === "v2-optional-writer"
     ? protocol.workflows.v2PublishOptional
     : role === "v2-system-writer"
       ? protocol.workflows.v2PublishSystem
       : role === "v2-promote-writer"
         ? protocol.workflows.v2Promote
-        : role === "v2-mirror-writer"
+        : role === "v2-mirror-writer" || role === "v2-farm-stager"
           ? protocol.workflows.v2Pin
           : protocol.workflows.v2Publish;
   const v1Roles = Object.keys(protocol.roles).filter((role) => !v2Roles.includes(role));
@@ -1001,10 +1001,10 @@ describe("2.0 publisher identity", () => {
     assert.equal(contract.role_prefixes["v2-mirror-writer"], "pin");
     const session = decodeSession(body.session_token);
     assert.deepEqual(session.paths, {
-      prefixPaths: [`${root}/sets/`, `${root}/builder-image/`],
+      prefixPaths: [`${root}/sets/`, `${root}/builder-image/`, `${root}/staging/`],
       objectPaths: [`${root}/current.json`, `${root}/index.json`],
     });
-    assert.deepEqual(session.actions, ["GetObject", "HeadObject", "PutObject", "DeleteObjects"]);
+    assert.deepEqual(session.actions, ["GetObject", "HeadObject", "ListObjectsV2", "PutObject", "DeleteObjects"]);
     assert.equal(session.exp - session.iat, 1800);
     // No other 2.0 role is deletable, and this role cannot be used from another workflow, branch, event or environment.
     for (const role of v2Roles.filter((name) => name !== "v2-mirror-writer")) {
@@ -1201,7 +1201,7 @@ describe("2.0 publisher identity", () => {
     for (const role of v2Roles) {
       for (const [label, overrides] of cases) {
         // A direct dispatch carries no job workflow claim of its own, as for every direct 1.x workflow.
-        const direct = role === "v2-promote-writer" || role === "v2-mirror-writer";
+        const direct = ["v2-promote-writer", "v2-mirror-writer", "v2-farm-stager"].includes(role);
         if (direct && label === "no job workflow claim") continue;
         // The promote file is its own caller, so "dispatched directly" is its normal form.
         if (direct && ["publish file dispatched directly"].includes(label)) continue;
@@ -1375,6 +1375,42 @@ describe("2.0 roles from the builder repository", () => {
     }
     assert.equal(await status("v2-optional-writer", claimsOf("v2-optional-writer", { job_workflow_ref: w.publish })), 403);
     assert.equal(await status("v2-mirror-writer", claimsOf("v2-mirror-writer", { workflow_ref: w.build })), 403);
+  });
+
+  it("issues v2-farm-stager only to the farm job of v2-pin.yml on the shared runner: add and list below staging/", async () => {
+    const stager = (overrides = {}) => claimsOf("v2-mirror-writer", {
+      environment: "stage-2.0",
+      sub: `${protocol.builderSubjectPrefix}:environment:stage-2.0`,
+      runner_environment: "self-hosted",
+      ...overrides,
+    });
+    const response = await request("v2-farm-stager", stager(), undefined, v2Env);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.prefix, "pin");
+    assert.equal(contract.role_prefixes["v2-farm-stager"], "pin");
+    const session = decodeSession(body.session_token);
+    assert.deepEqual(session.paths, { prefixPaths: ["pin/freebsd-16-amd64/staging/"], objectPaths: [] });
+    assert.deepEqual(session.actions, ["HeadObject", "ListObjectsV2", "PutObject"]);
+    assert.equal(session.exp - session.iat, 1800);
+    for (const [label, overrides] of [
+      ["a GitHub-hosted runner", { runner_environment: "github-hosted" }],
+      ["the publish environment", { environment: "publish-2.0", sub: `${protocol.builderSubjectPrefix}:environment:publish-2.0` }],
+      ["the build workflow", { workflow_ref: w.build, job_workflow_ref: w.build }],
+      ["another branch", { ref: "refs/heads/feature" }],
+      ["a schedule event", { event_name: "schedule" }],
+    ]) {
+      assert.equal(await status("v2-farm-stager", stager(overrides)), 403, label);
+    }
+    // Never from the old 2.0 branch of this repository.
+    assert.equal(await status("v2-farm-stager", stager({
+      repository: protocol.githubRepository, repository_id: protocol.githubRepositoryId,
+      sub: `${protocol.githubSubjectPrefix}:environment:stage-2.0`, ref: "refs/heads/2.0",
+      workflow_ref: protocol.workflows.v2Pin, job_workflow_ref: protocol.workflows.v2Pin })), 403, "the old 2.0 branch");
+    // The stager's identity gets no other role.
+    for (const role of roles) {
+      assert.equal(await status(role, stager()), 403, role);
+    }
   });
 
   it("keeps the old repository's claims for the same roles working and bound to 2.0", async () => {
