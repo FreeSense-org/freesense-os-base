@@ -66,6 +66,12 @@
       "date": "2026-12-17",
       "reason": "Candidate failed building the amd64 System: flashrom 1.8.0 stopped at configure because git is not in the build jail. Same sources, pin and mirrors ship in 1.1.20 with the build fix. Never sealed or published to Stable.",
       "superseded_by": "1.1.20"
+    },
+    {
+      "release": "1.1.20",
+      "date": "2026-12-18",
+      "reason": "Candidate built and passed its upgrade test, but was not sealed: PHP 8.5.14 was released, and the test found that a firewall without a chosen update channel followed Development. 1.1.21 has PHP 8.5.14 and both fixes. Never sealed or published to Stable.",
+      "superseded_by": "1.1.21"
     }
   ]
 }
