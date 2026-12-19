@@ -79,11 +79,11 @@
     },
     "9dd7d981b1e2aa67d6465550041698014ca49e05": {
       "format": "freesense.git-bare-shallow-tar/v1",
-      "object": "inputs/sha256/e1e502061519112752756d0992ab218833639aa5afb9371a6b6f33f3517e96cf",
+      "object": "inputs/sha256/f1e97f8a347de9b201594b0104f2fb3feeb0b210e0c2392bed64778ec2e574ea",
       "ref": "refs/heads/main",
       "repository": "freebsd/freebsd-ports",
-      "sha256": "e1e502061519112752756d0992ab218833639aa5afb9371a6b6f33f3517e96cf",
-      "size": 123514880
+      "sha256": "f1e97f8a347de9b201594b0104f2fb3feeb0b210e0c2392bed64778ec2e574ea",
+      "size": 123545600
     },
     "c946dc2f5030b5e922bc3e2ed78f42b9575244bb": {
       "format": "freesense.git-bare-shallow-tar/v1",
@@ -95,11 +95,11 @@
     },
     "f3aaa25abede1af31aa04c76985da755f5841d31": {
       "format": "freesense.git-bare-shallow-tar/v1",
-      "object": "inputs/sha256/8444400a48f75f5301255589a1ddab556f4ff611567963f29d1ec891294a9701",
+      "object": "inputs/sha256/efcdd0ddd6933d2f65102ebfb44ca50bc55af0048c9f1ccf7ff19ee4637943e4",
       "ref": "refs/heads/main",
       "repository": "freebsd/freebsd-ports",
-      "sha256": "8444400a48f75f5301255589a1ddab556f4ff611567963f29d1ec891294a9701",
-      "size": 123607040
+      "sha256": "efcdd0ddd6933d2f65102ebfb44ca50bc55af0048c9f1ccf7ff19ee4637943e4",
+      "size": 123770880
     }
   },
   "targets": {
@@ -464,8 +464,8 @@
         }
       },
       "mirror": {
-        "fingerprint": "29cfadb80a5dbc28b9e263bcfef4d42f868c5acf90bfef87265fa4ccd3de6d36",
-        "object": "inputs/sha256/43be1578618c92b1d32468ccb6dcc00ced0fb11140638ef71ca6678112835820",
+        "fingerprint": "9df9bfa594d5b0b32da82060b5daa9376ed20a40ddc29b8a21e89ec71c952fe3",
+        "object": "inputs/sha256/ca014ec3a9424dd443d5295e8e7944e18a9a734e9afd7044d8f7ef010d4e69d7",
         "overlay_origins": [
           "devel/FreeSense-composer-deps",
           "devel/php-FreeSense-module",
@@ -536,6 +536,7 @@
           "sysutils/node_exporter",
           "sysutils/qstats",
           "sysutils/ssh_tunnel_shell",
+          "sysutils/syslog-ng",
           "sysutils/voucher",
           "sysutils/wrapalixresetbutton",
           "www/FreeSense-pkg-WebGateway",
@@ -1152,8 +1153,8 @@
         }
       },
       "mirror": {
-        "fingerprint": "597d2f233ad559c917be9c80c4d2fd0fcd7f24cc2962f108fec60d4d780361cd",
-        "object": "inputs/sha256/06a0d082067bd2cf9aa62a80dcff319dad0f7f99dbfb03b44779085e72067130",
+        "fingerprint": "7983adfc11103a2b0e43339c0412d7c1ccc75af58e8a90fa1e48391ec5bea406",
+        "object": "inputs/sha256/013261fede56f0f990ee1beff0a62ea70a063e7086089b556c7d9f2bab0e8ec8",
         "overlay_origins": [
           "devel/FreeSense-composer-deps",
           "devel/php-FreeSense-module",
@@ -1224,6 +1225,7 @@
           "sysutils/node_exporter",
           "sysutils/qstats",
           "sysutils/ssh_tunnel_shell",
+          "sysutils/syslog-ng",
           "sysutils/voucher",
           "sysutils/wrapalixresetbutton",
           "www/FreeSense-pkg-WebGateway",
