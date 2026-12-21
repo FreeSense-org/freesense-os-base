@@ -636,6 +636,11 @@ for role in ("coordinator", "artifact-writer", "pin-writer", "channel-writer",
              "retention-download-deleter", "retention-state-writer",
              "broker-smoke", "download-smoke"):
     require(role in broker, f"credential broker lacks {role}")
+# The log step may not fail its job, so a role that cannot write the log goes
+# unnoticed: from 2026-11-15 to 2026-12-21 every upload was refused.
+channel_role = broker[broker.index('"channel-writer": {'):broker.index('"download-writer": {')]
+require("/releases/devel.notes.json`" in channel_role,
+        "the channel-writer role cannot write the Development release-notes log")
 require("GITHUB_REPOSITORY_ID" in broker and "ref_protected" in broker,
         "credential broker is not bound to protected main")
 

@@ -200,6 +200,7 @@ const ROLE_DEFINITIONS = Object.freeze({
         `${R2_PREFIX}/releases/stable.arm64.json`,
         `${R2_PREFIX}/releases/devel.arm64.json`,
         `${R2_PREFIX}/releases/devel.multiarch.json`,
+        `${R2_PREFIX}/releases/devel.notes.json`,
       ];
     },
   },

@@ -443,6 +443,7 @@ describe("least-privilege role policies", () => {
         "v1/releases/stable.arm64.json",
         "v1/releases/devel.arm64.json",
         "v1/releases/devel.multiarch.json",
+        "v1/releases/devel.notes.json",
       ],
       ["GetObject", "HeadObject", "PutObject"],
     ],
