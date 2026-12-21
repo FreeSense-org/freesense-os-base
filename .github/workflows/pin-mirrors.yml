@@ -33,12 +33,14 @@ jobs:
   mirrors:
     runs-on: ubuntu-24.04
     timeout-minutes: 420
+    environment: pin
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       # A mirror must be cut knowing which ports the overlays change: those are
       # built from source. A mirror cut before an overlay existed still lists
@@ -170,10 +172,24 @@ jobs:
             python3 scripts/pin_mirrors.py "${train_args[@]}" "${overlays[@]}" missing | { ! grep -q .; }
           done
 
+      # GitHub holds the CI of a pull request that the workflow token opens or
+      # updates until a person approves it, so auto-merge never fires. The App's
+      # token does not have that limit. It lives one hour: create it last.
+      - id: automation
+        name: Create the automation App token
+        if: steps.missing.outputs.archs != ''
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.AUTOMATION_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Open or update the single mirror PR
         if: steps.missing.outputs.archs != ''
         env:
           ARCHS: ${{ steps.missing.outputs.archs }}
+          GH_TOKEN: ${{ steps.automation.outputs.token }}
         run: |
           set -euo pipefail
           branch=automation/freebsd-mirror
@@ -185,6 +201,7 @@ jobs:
           cp "${RUNNER_TEMP}/freebsd-16.json" config/freebsd-16.json
           git add config/freebsd-16.json
           git commit -m "build: pin the mirrors cut for the current FreeBSD snapshot (${ARCHS})"
+          gh auth setup-git
           git push --force origin "HEAD:refs/heads/${branch}"
           number=$(gh pr list --head "${branch}" --state open --json number --jq '.[0].number // empty')
           if [[ -z "${number}" ]]; then
@@ -193,6 +210,5 @@ jobs:
               --body "Automated: observed the upstream ports commit and cut the frozen mirror for ${ARCHS}, then recorded each mirror's plan object, fingerprint and ports commit in the pin (pin-mirrors.yml run ${GITHUB_RUN_ID}). The delta build seeds from these mirrors."
             number=$(gh pr list --head "${branch}" --state open --json number --jq '.[0].number')
           fi
-          gh workflow run ci.yml --ref "${branch}"
           gh pr merge "${number}" --auto --squash || echo "Auto-merge could not be enabled; PR #${number} remains open for review."
-          echo "Dispatched required CI and configured auto-merge for PR #${number}."
+          echo "Configured auto-merge for PR #${number}."
