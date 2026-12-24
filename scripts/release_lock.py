@@ -11,6 +11,7 @@ SCHEMA = "freesense.release-lock/v1"
 SHA = re.compile(r"^[0-9a-f]{40}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 RELEASE = re.compile(r"^([0-9]+)\.([0-9]+)\.([0-9]+)$")
+CANDIDATE = re.compile(r"^([0-9]+\.[0-9]+\.[0-9]+)-RC([1-9][0-9]*)$")
 NOTE_TYPES = {"security", "fix", "feature", "ui", "package", "documentation", "build", "other"}
 
 
@@ -28,6 +29,39 @@ def load(root: Path, policy: dict, release: str) -> dict:
     if lock.get("package_train") != stable_train:
         raise SystemExit("release lock package train does not match Stable policy")
     return lock
+
+
+def load_candidate(root: Path, policy: dict, name: str) -> dict:
+    """Return the checked lock of one release candidate, for example 1.2.0-RC1.
+
+    A candidate lock is a release lock of the coming release with its own
+    product version; it lives in config/release-candidates/ because it is not
+    a release (docs/release-policy.md, R10).
+    """
+    train = policy.get("release", {}).get("candidate_train")
+    match = CANDIDATE.fullmatch(name)
+    if match is None or not train or match.group(1).rsplit(".", 1)[0] != train:
+        raise SystemExit(f"--release must be an exact {train}.x-RCn candidate")
+    path = root / "config/release-candidates" / f"{name}.json"
+    if not path.exists():
+        raise SystemExit(f"no candidate lock {path.name}")
+    return validate_candidate(json.loads(path.read_text(encoding="utf-8")), name)
+
+
+def validate_candidate(lock: dict, name: str) -> dict:
+    """Check one candidate lock on its own."""
+    match = CANDIDATE.fullmatch(name)
+    if match is None:
+        raise SystemExit(f"invalid release candidate {name!r}")
+    if lock.get("product_version") != name:
+        raise SystemExit("candidate lock does not name its own release candidate")
+    # Everything else is checked exactly like the release it leads to.
+    validate({**lock, "product_version": f"{match.group(1)}-RELEASE"}, match.group(1))
+    return lock
+
+
+def is_candidate(lock: dict) -> bool:
+    return CANDIDATE.fullmatch(str(lock.get("product_version"))) is not None
 
 
 def validate(lock: dict, release: str) -> dict:

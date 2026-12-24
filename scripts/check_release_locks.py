@@ -8,6 +8,9 @@ train have no gaps, and withdrawn.json only names locks that exist (R2).
 With --base <git ref> the change since that ref is checked as well: a merged
 lock is never edited, renamed or deleted (R1), and withdrawn.json only gains
 entries (R2).
+
+Release candidate locks (config/release-candidates/, R10) follow the same two
+rules: numbered 1..N without gaps, and append-only.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ import release_lock
 ROOT = Path(__file__).resolve().parents[1]
 LOCKS = "config/releases"
 WITHDRAWN = f"{LOCKS}/withdrawn.json"
+CANDIDATES = "config/release-candidates"
 
 
 def train_key(train: str) -> tuple[int, int]:
@@ -74,13 +78,34 @@ def check_set(root: Path, policy: dict) -> list[str]:
     return errors
 
 
+def check_candidates(root: Path) -> list[str]:
+    errors = []
+    numbers: dict[str, list[int]] = {}
+    for path in sorted((root / CANDIDATES).glob("*.json")):
+        match = release_lock.CANDIDATE.fullmatch(path.stem)
+        if match is None:
+            errors.append(f"{path.name}: candidate locks are named <release>-RC<n>.json")
+            continue
+        numbers.setdefault(match.group(1), []).append(int(match.group(2)))
+        try:
+            release_lock.validate_candidate(json.loads(path.read_text(encoding="utf-8")), path.stem)
+        except ValueError as error:
+            errors.append(f"{path.name}: not JSON ({error})")
+        except SystemExit as error:
+            errors.append(f"{path.name}: {error}")
+    for release, found in numbers.items():
+        if sorted(found) != list(range(1, len(found) + 1)):
+            errors.append(f"{release}: candidate numbers must run 1..N without gaps, found {sorted(found)}")
+    return errors
+
+
 def git(root: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout
 
 
 def check_change(root: Path, base: str) -> list[str]:
     errors = []
-    for line in git(root, "diff", "--name-status", "--no-renames", base, "--", LOCKS).splitlines():
+    for line in git(root, "diff", "--name-status", "--no-renames", base, "--", LOCKS, CANDIDATES).splitlines():
         status, path = line.split("\t", 1)
         if path == WITHDRAWN or status == "A":
             continue
@@ -105,7 +130,7 @@ def main() -> int:
     parser.add_argument("--base", help="git ref the change is compared against")
     args = parser.parse_args()
     policy = json.loads((ROOT / "config/build-policy.json").read_text(encoding="utf-8"))
-    errors = check_set(ROOT, policy)
+    errors = check_set(ROOT, policy) + check_candidates(ROOT)
     if args.base:
         errors += check_change(ROOT, args.base)
     for error in errors:

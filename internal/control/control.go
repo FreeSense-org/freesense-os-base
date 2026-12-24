@@ -159,22 +159,38 @@ const TestingChannel = "testing"
 // backwards: installed devices refuse a manifest in which any channel's version
 // drops, and they refuse a selected channel whose generation drops.
 func PublishTesting(payload Payload, system, packages UpdateOptions) (Payload, error) {
+	return publishPreRelease(payload, system, packages, TestingChannel, "Testing")
+}
+
+// CandidateChannel offers the release candidates of the coming release
+// (docs/release-policy.md, R10). Like Testing it is never the default channel
+// and never moves backwards.
+const CandidateChannel = "rc"
+
+// PublishCandidate replaces the release candidate channel with one verified
+// System/Packages pair. Candidates of one release share its version, so the
+// build generation orders them.
+func PublishCandidate(payload Payload, system, packages UpdateOptions) (Payload, error) {
+	return publishPreRelease(payload, system, packages, CandidateChannel, "Release Candidate")
+}
+
+func publishPreRelease(payload Payload, system, packages UpdateOptions, name, label string) (Payload, error) {
 	payload, desired, err := releasePair(payload, system, packages)
 	if err != nil {
 		return Payload{}, err
 	}
-	desired.Name = TestingChannel
-	desired.Description = "FreeSense " + desired.PackageTrain + " Testing"
+	desired.Name = name
+	desired.Description = "FreeSense " + desired.PackageTrain + " " + label
 	desired.Default = false
 	if payload.Channels == nil {
 		payload.Channels = map[string]Channel{}
 	}
-	if existing, ok := payload.Channels[TestingChannel]; ok {
+	if existing, ok := payload.Channels[name]; ok {
 		if existing.Version != desired.Version && !stableAdvances(existing.Version, desired.Version) {
-			return Payload{}, errors.New("the Testing channel cannot move to an older version")
+			return Payload{}, fmt.Errorf("the %s channel cannot move to an older version", label)
 		}
 		if existing.Version == desired.Version && pairGeneration(desired) < pairGeneration(existing) {
-			return Payload{}, errors.New("the Testing channel cannot move to an older generation")
+			return Payload{}, fmt.Errorf("the %s channel cannot move to an older generation", label)
 		}
 		if existing.Version == desired.Version && existing.Description == desired.Description &&
 			existing.PackageTrain == desired.PackageTrain && existing.ABI == desired.ABI &&
@@ -185,18 +201,18 @@ func PublishTesting(payload Payload, system, packages UpdateOptions) (Payload, e
 			return payload, nil
 		}
 	}
-	// Devices need exactly one default channel; Testing is never it.
+	// Devices need exactly one default channel; a pre-release is never it.
 	hasDefault := false
-	for name, channel := range payload.Channels {
-		if name != TestingChannel && channel.Default {
+	for other, channel := range payload.Channels {
+		if other != name && channel.Default {
 			hasDefault = true
 		}
 	}
 	if !hasDefault {
-		return Payload{}, errors.New("the Testing channel needs a published default channel next to it")
+		return Payload{}, fmt.Errorf("the %s channel needs a published default channel next to it", label)
 	}
 	payload.SchemaVersion = PayloadSchema
-	payload.Channels[TestingChannel] = desired
+	payload.Channels[name] = desired
 	return payload, nil
 }
 
@@ -586,8 +602,9 @@ func ValidateDevelopmentPair(payload Payload, architecture, packageArch string) 
 	expectedAltABI := map[string]string{"amd64": "freebsd:16:x86:64", "arm64": "freebsd:16:aarch64:64"}[architecture]
 	channel, ok := payload.Channels["devel"]
 	// A Development manifest may carry the immutable Stable channel and the
-	// Testing channel next to devel, so a Development publication never
-	// removes them. Exactly one channel is the default, and never Testing.
+	// pre-release channels (Testing, Release Candidate) next to devel, so a
+	// Development publication never removes them. Exactly one channel is the
+	// default, and never a pre-release.
 	stable, hasStable := payload.Channels["stable"]
 	wantChannels, develDefault := 1, true
 	if hasStable {
@@ -596,10 +613,12 @@ func ValidateDevelopmentPair(payload Payload, architecture, packageArch string) 
 			return err
 		}
 	}
-	if testing, hasTesting := payload.Channels[TestingChannel]; hasTesting {
-		wantChannels++
-		if err := validateRetainedTesting(testing, architecture, packageArch, expectedABI, expectedAltABI); err != nil {
-			return err
+	for name, label := range preReleaseChannels {
+		if channel, ok := payload.Channels[name]; ok {
+			wantChannels++
+			if err := validateRetainedPreRelease(channel, name, label, architecture, packageArch, expectedABI, expectedAltABI); err != nil {
+				return err
+			}
 		}
 	}
 	if !ok || len(payload.Channels) != wantChannels || channel.Name != "devel" || channel.Description != "Development version" || channel.Default != develDefault ||
@@ -649,23 +668,31 @@ func validateRetainedStable(channel Channel, architecture, packageArch, abi, alt
 	return validatePackageBinding(channel, channel.Packages)
 }
 
-// validateRetainedTesting checks the Testing channel carried alongside devel:
-// a complete pair for this architecture that is never the default.
-func validateRetainedTesting(channel Channel, architecture, packageArch, abi, altABI string) error {
-	if channel.Name != TestingChannel || channel.Default ||
-		channel.Description != "FreeSense "+channel.PackageTrain+" Testing" {
-		return errors.New("invalid retained Testing channel")
+// preReleaseChannels are the channels published next to Stable and devel, with
+// the label each one carries.
+var preReleaseChannels = map[string]string{
+	TestingChannel:   "Testing",
+	CandidateChannel: "Release Candidate",
+}
+
+// validateRetainedPreRelease checks a pre-release channel carried alongside
+// devel: a complete pair for this architecture that is never the default.
+func validateRetainedPreRelease(channel Channel, name, label, architecture, packageArch, abi, altABI string) error {
+	invalid := fmt.Errorf("invalid retained %s channel", label)
+	if channel.Name != name || channel.Default ||
+		channel.Description != "FreeSense "+channel.PackageTrain+" "+label {
+		return invalid
 	}
 	channel.Name = "stable"
 	if err := validateRetainedStable(channel, architecture, packageArch, abi, altABI); err != nil {
-		return errors.New("invalid retained Testing channel")
+		return invalid
 	}
 	return nil
 }
 
-// PreserveStable carries the Stable and Testing channels of an existing signed
+// PreserveStable carries the Stable and pre-release channels of an existing signed
 // manifest into next, so signing a new Development pair never removes a
-// published release or the Testing line. An existing manifest without them
+// published release, the Testing line or a release candidate. An existing manifest without them
 // leaves next unchanged; one that fails verification is an error rather than
 // something to ignore.
 func PreserveStable(next Payload, existing []byte, key *rsa.PublicKey) (Payload, error) {
@@ -673,12 +700,14 @@ func PreserveStable(next Payload, existing []byte, key *rsa.PublicKey) (Payload,
 	if err != nil {
 		return Payload{}, fmt.Errorf("verify existing manifest: %w", err)
 	}
-	channels := make(map[string]Channel, len(next.Channels)+2)
+	channels := make(map[string]Channel, len(next.Channels)+3)
 	for name, channel := range next.Channels {
 		channels[name] = channel
 	}
-	if testing, ok := old.Channels[TestingChannel]; ok {
-		channels[TestingChannel] = testing
+	for name := range preReleaseChannels {
+		if channel, ok := old.Channels[name]; ok {
+			channels[name] = channel
+		}
 	}
 	if stable, ok := old.Channels["stable"]; ok {
 		channels["stable"] = stable
@@ -692,26 +721,28 @@ func PreserveStable(next Payload, existing []byte, key *rsa.PublicKey) (Payload,
 }
 
 // keepRetained refuses a Development manifest replacement that would remove or
-// change the Testing channel. The replacement was signed earlier in the run;
-// if Testing was published meanwhile, the signed copy is stale and must not
+// change a pre-release channel. The replacement was signed earlier in the run;
+// if one was published meanwhile, the signed copy is stale and must not
 // roll it back.
 func keepRetained(old, next Payload) error {
 	if err := keepStable(old, next); err != nil {
 		return err
 	}
-	oldTesting, ok := old.Channels[TestingChannel]
-	if !ok {
-		return nil
-	}
-	newTesting, ok := next.Channels[TestingChannel]
-	if !ok {
-		return errors.New("publication would drop the Testing channel")
-	}
-	if oldTesting.Version != newTesting.Version || oldTesting.Description != newTesting.Description ||
-		oldTesting.Default != newTesting.Default ||
-		!componentIdentityEqual(oldTesting.System, newTesting.System) ||
-		!componentIdentityEqual(oldTesting.Packages, newTesting.Packages) {
-		return errors.New("the Testing channel changed after this manifest was signed")
+	for name, label := range preReleaseChannels {
+		before, ok := old.Channels[name]
+		if !ok {
+			continue
+		}
+		after, ok := next.Channels[name]
+		if !ok {
+			return fmt.Errorf("publication would drop the %s channel", label)
+		}
+		if before.Version != after.Version || before.Description != after.Description ||
+			before.Default != after.Default ||
+			!componentIdentityEqual(before.System, after.System) ||
+			!componentIdentityEqual(before.Packages, after.Packages) {
+			return fmt.Errorf("the %s channel changed after this manifest was signed", label)
+		}
 	}
 	return nil
 }

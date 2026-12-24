@@ -4,6 +4,7 @@
   "release": {
     "stable_train": "1.1",
     "development_train": "1.2",
+    "candidate_train": "1.2",
     "development_version": "1.2.0",
     "stable_lifecycle": "supported",
     "development_lifecycle": "experimental",

@@ -291,7 +291,7 @@ def main() -> int:
     parser.add_argument("--resolved-inputs", type=Path, help="one coordinator-resolved source snapshot for both targets")
     parser.add_argument("--immutable-only", action="store_true", help="plan immutable artifacts without consulting mutable channel pointers")
     parser.add_argument("--release-lock", metavar="VERSION",
-                        help="plan System/Optional for this sealed Stable release instead of the rolling Development line")
+                        help="plan System/Optional for this sealed Stable release (or release candidate, 1.2.0-RC1) instead of the rolling Development line")
     parser.add_argument("--line-version", metavar="VERSION",
                         help="plan System/Optional for the rolling Testing line of the Stable train at this next patch")
     args = parser.parse_args()
@@ -358,7 +358,9 @@ def main() -> int:
     policy = load_policy(ROOT / "config/build-policy.json")
     sealed = None
     if args.release_lock:
-        sealed = release_lock.load(ROOT, policy, args.release_lock)
+        sealed = (release_lock.load_candidate(ROOT, policy, args.release_lock)
+                  if release_lock.CANDIDATE.fullmatch(args.release_lock)
+                  else release_lock.load(ROOT, policy, args.release_lock))
         policy = release_lock.policy_for(policy, sealed)
         resolved = release_lock.sources(sealed)
     if args.line_version:
@@ -675,7 +677,10 @@ def main() -> int:
         **({} if args.target == "amd64" else {"package_arch": selected_target["package_arch"]}),
         # Testing packages are built as a Development build; a Stable candidate
         # of the same sources builds its own.
-        **({"line": "testing"} if args.line_version else {}),
+        # The same holds for a release candidate, which shares its train with
+        # Development.
+        **({"line": "testing"} if args.line_version
+           else {"line": "rc"} if sealed is not None and release_lock.is_candidate(sealed) else {}),
     })
     release_version = (
         channel_release_version

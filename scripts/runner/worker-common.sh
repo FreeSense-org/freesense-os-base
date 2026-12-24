@@ -147,7 +147,7 @@ if [ "${STAGE}" = cloud ]; then
 fi
 case "${FREEBSD_PIN_ID}" in ''|*[!0-9a-f]*) echo "invalid FreeBSD pin identity" >&2; exit 1 ;; esac
 [ "${#FREEBSD_PIN_ID}" -eq 64 ] || { echo "invalid FreeBSD pin identity" >&2; exit 1; }
-printf '%s\n' "${PRODUCT_VERSION}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-(RELEASE|DEVELOPMENT)$' || {
+printf '%s\n' "${PRODUCT_VERSION}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-(RELEASE|DEVELOPMENT|RC[1-9][0-9]*)$' || {
   echo "invalid product version" >&2
   exit 1
 }

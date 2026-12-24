@@ -130,6 +130,35 @@ def propose(root: Path, policy: dict, pin: dict, heads: dict[str, str | None], n
             "lock": ordered, "previous_lock": previous}
 
 
+def candidate_lock(name: str, policy: dict, pin: dict, heads: dict[str, str | None], now: datetime) -> dict:
+    """The lock of a release candidate: the RELENG heads and the active pin (R10)."""
+    match = release_lock.CANDIDATE.fullmatch(name)
+    train = policy["release"].get("candidate_train")
+    if match is None or match.group(1).rsplit(".", 1)[0] != train:
+        raise SystemExit(f"--candidate must be an exact {train}.x-RCn version")
+    missing = [repository for _, repository in SOURCES if not heads.get(repository)]
+    if missing:
+        raise SystemExit(f"no {maintenance_branch(train)} branch in: {', '.join(missing)}")
+    lock = {"schema_version": release_lock.SCHEMA, "release": match.group(1), "product_version": name,
+            "package_train": train, "sealed": True,
+            **{key: heads[repository] for key, repository in SOURCES}, **pin_values(pin, policy, now)}
+    return release_lock.validate_candidate(lock, name)
+
+
+def write_candidate(name: str, policy: dict, pin: dict, write: bool) -> int:
+    branch = maintenance_branch(policy["release"]["candidate_train"])
+    heads = {repository: head_commit(repository, branch) for _, repository in SOURCES}
+    text = json.dumps(candidate_lock(name, policy, pin, heads, datetime.now(timezone.utc)), indent=2) + "\n"
+    print(text, end="")
+    if write:
+        path = ROOT / "config/release-candidates" / f"{name}.json"
+        path.parent.mkdir(exist_ok=True)
+        if path.exists():
+            raise SystemExit(f"{path.name} exists; locks are append-only, use the next number (R10)")
+        path.write_text(text, encoding="utf-8")
+    return 0
+
+
 def describe(proposal: dict, today: str) -> str:
     """The pull request body: what moves, and what to do with it."""
     new, old, version = proposal["lock"], proposal["previous_lock"], proposal["version"]
@@ -168,11 +197,15 @@ def describe(proposal: dict, today: str) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write", action="store_true", help="write the proposed lock into config/releases/")
+    parser.add_argument("--candidate", metavar="VERSION",
+                        help="print (or --write) the lock of this release candidate, 1.2.0-RC1, instead")
     parser.add_argument("--body", type=Path, help="write the pull request body here")
     parser.add_argument("--github-output", type=Path)
     args = parser.parse_args()
     policy = load_policy(ROOT / "config/build-policy.json")
     pin = json.loads((ROOT / "config/freebsd-16.json").read_text(encoding="utf-8"))
+    if args.candidate:
+        return write_candidate(args.candidate, policy, pin, args.write)
     branch = maintenance_branch(policy["release"]["stable_train"])
     heads = {repository: head_commit(repository, branch) for _, repository in SOURCES}
     now = datetime.now(timezone.utc)
