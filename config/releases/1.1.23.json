@@ -1,0 +1,19 @@
+{
+  "schema_version": "freesense.release-lock/v1",
+  "release": "1.1.23",
+  "product_version": "1.1.23-RELEASE",
+  "package_train": "1.1",
+  "sealed": true,
+  "source_sha": "9b30bca3667b4f430294c950cc9e707a0c5623ac",
+  "system_ports_sha": "7cc463101be904d0cd9f760d02c3d5aa9beac569",
+  "packages_sha": "026b62332ec39985b5823ffa634520bd867ed8e3",
+  "freebsd_source_sha": "9c8d81a3524ffb032a8a87f4891f0c310270b784",
+  "freebsd_ports_sha": "8e6c812c1fc609e5810f58c40a2f4d1f6c2f36ab",
+  "freebsd_osversion": 1600034,
+  "jail_object": "inputs/sha256/13f8336c683487daa5aaf42f464127bf46851d1dcfb85c739add9263b133b076",
+  "worker_image_sha256": "0ac85cd5f8ab5feef42de7556f3ff67d7ff3426c7046d0655823a5305e301d4d",
+  "worker_tools_sha256": "077fd6440e518040872bea0bb0bfe71ca2acc538d3c30adbbfdfe9d0d055c952",
+  "arm64": {
+    "jail_object": "inputs/sha256/d9e1836b393713a1e7df5542c69ad2d39be8b974aaf4dcb96ab665e36611e798"
+  }
+}
