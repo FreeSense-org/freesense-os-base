@@ -6,6 +6,10 @@ commits are not on the train's RELENG maintenance branch (R1). The seal stage
 also refuses to seal sooner than stable_soak_hours after the live Stable
 release unless the lock carries a soak_override (R4), and refuses to seal a
 pair whose candidate build is not complete (R3).
+
+A release candidate (stages rc and rc-publish, R10) has the same source check
+and the same completeness check. It is not a seal, so the soak time and the
+withdrawn list do not apply; its lock is append-only like every other.
 """
 
 from __future__ import annotations
@@ -78,36 +82,38 @@ def check_candidate(public_base_url: str, train: str, system: str, packages: str
     for label, url in (("System", f"{public_base_url}/artifacts/system/{system}/complete.json"),
                        ("Optional Packages", f"{public_base_url}/artifacts/packages/{train}/{packages}/complete.json")):
         if fetch_json(url) is None:
-            errors.append(f"the {label} candidate {url} is not complete; run stage=candidate first (R3)")
+            errors.append(f"the {label} candidate {url} is not complete; build it first (stage=candidate or stage=rc, R3)")
     return errors
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--release", required=True)
-    parser.add_argument("--stage", choices=("candidate", "seal"), required=True)
+    parser.add_argument("--stage", choices=("candidate", "seal", "rc", "rc-publish"), required=True)
     parser.add_argument("--system", action="append", default=[], help="System fingerprint (seal; per architecture)")
     parser.add_argument("--packages", action="append", default=[], help="Packages fingerprint (seal; per architecture)")
     args = parser.parse_args()
     policy = json.loads((ROOT / "config/build-policy.json").read_text(encoding="utf-8"))
-    lock = release_lock.load(ROOT, policy, args.release)
+    candidate = args.stage in ("rc", "rc-publish")
+    lock = (release_lock.load_candidate if candidate else release_lock.load)(ROOT, policy, args.release)
     train = lock["package_train"]
     errors = []
-    if args.release in release_lock.withdrawn(ROOT):
+    if not candidate and args.release in release_lock.withdrawn(ROOT):
         errors.append(f"{args.release} is withdrawn; ship the next patch number instead (R2)")
     errors += check_sources(lock, train, os.environ.get("GITHUB_TOKEN", ""))
-    if args.stage == "seal":
+    if args.stage in ("seal", "rc-publish"):
         base = policy["public_base_url"]
         if len(args.system) != len(args.packages) or not args.system:
-            raise SystemExit("the seal gate needs one --system and --packages per architecture")
+            raise SystemExit("this gate needs one --system and --packages per architecture")
         for system, packages in zip(args.system, args.packages):
             errors += check_candidate(base, train, system, packages)
-        errors += check_soak(lock, live_stable(base), int(policy["stable_soak_hours"]), datetime.now(timezone.utc))
+        if not candidate:
+            errors += check_soak(lock, live_stable(base), int(policy["stable_soak_hours"]), datetime.now(timezone.utc))
     for error in errors:
         print(f"release policy: {error}", file=sys.stderr)
     if errors:
         return 1
-    print(f"Stable {args.release} passes the release-policy gate for stage {args.stage}")
+    print(f"{args.release} passes the release-policy gate for stage {args.stage}")
     return 0
 
 

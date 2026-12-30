@@ -87,7 +87,7 @@ func commandState(ctx context.Context, args []string) error {
 
 func commandChannel(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: fsbuild channel <update|verify|seal-stable|seal-testing|sign-file> [options]")
+		return errors.New("usage: fsbuild channel <update|verify|seal-stable|seal-testing|seal-rc|sign-file> [options]")
 	}
 	if args[0] == "sign-file" {
 		return commandSignChannelFile(args[1:])
@@ -147,10 +147,11 @@ func commandChannel(ctx context.Context, args []string) error {
 		mutate = func(payload control.Payload) (control.Payload, error) {
 			return control.Verify(payload, *component, *fingerprint)
 		}
-	case "seal-stable", "seal-testing":
+	case "seal-stable", "seal-testing", "seal-rc":
 		// seal-testing publishes the rolling Testing channel of the Stable
 		// train (the next patch, built from its RELENG branch) with the same
-		// checks; only the channel and its rules differ.
+		// checks; only the channel and its rules differ. seal-rc publishes a
+		// release candidate of the candidate train to the rc channel.
 		version := flags.String("version", "", "exact Stable-train release version")
 		systemFingerprint := flags.String("system-fingerprint", "", "sealed System fingerprint")
 		systemURL := flags.String("system-url", "", "immutable System URL")
@@ -172,7 +173,11 @@ func commandChannel(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := validatePolicyVersion(*version, *packageTrain, policy.StableTrain, "Stable"); err != nil {
+		train, lifecycle := policy.StableTrain, "Stable"
+		if args[0] == "seal-rc" {
+			train, lifecycle = policy.CandidateTrain, "Release candidate"
+		}
+		if err := validatePolicyVersion(*version, *packageTrain, train, lifecycle); err != nil {
 			return err
 		}
 		when, err := time.Parse(time.RFC3339, *publishedAt)
@@ -197,6 +202,9 @@ func commandChannel(ctx context.Context, args []string) error {
 			packages.BuiltAgainstSystem = *packagesBuiltAgainstSystem
 			if args[0] == "seal-testing" {
 				return control.PublishTesting(payload, system, packages)
+			}
+			if args[0] == "seal-rc" {
+				return control.PublishCandidate(payload, system, packages)
 			}
 			return control.SealStable(payload, system, packages)
 		}
@@ -282,6 +290,7 @@ func commandChannel(ctx context.Context, args []string) error {
 
 type releasePolicy struct {
 	StableTrain      string `json:"stable_train"`
+	CandidateTrain   string `json:"candidate_train"`
 	DevelopmentTrain string `json:"development_train"`
 }
 

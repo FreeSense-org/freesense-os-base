@@ -30,10 +30,6 @@ expected_workflows = {
     "pin-target.yml", "release.yml",
     "retention.yml", "runner-build.yml", "stable.yml", "stable-refresh.yml", "system.yml",
     "testing.yml",
-    # Stub that starts the experimental 2.0 build on its own branch.
-    "v2-build.yml",
-    # Stub that starts the weekly 2.0 FreeBSD base pin renewal on its own branch.
-    "v2-pin.yml",
 }
 workflow_paths = sorted(WORKFLOWS.glob("*.yml"))
 require({path.name for path in workflow_paths} == expected_workflows,
@@ -184,23 +180,30 @@ for value in ("queue_development", "needs: [release, release-arm64]",
 # Release policy (docs/release-policy.md): a Stable release is a candidate
 # first, and only an approved seal stage makes it live and tags it.
 for value in ("default: candidate",
-              "if: inputs.stage == 'candidate'", "if: inputs.stage == 'seal'",
+              "if: inputs.stage == 'candidate' || inputs.stage == 'rc'\n", "if: inputs.stage == 'seal'",
               "environment: stable-publisher", "scripts/stable_gate.py --release",
               'args=(--stage "${{ inputs.stage }}")', "scripts/tag_release.py"):
     require(value in stable_workflow, f"stable release-policy gate is missing {value!r}")
 # The Testing line (stage=testing) builds RELENG heads as the next patch and
 # publishes only the testing channel, queued with Development publication.
-for value in ("options: [candidate, seal, testing]", "args+=(--testing)",
+for value in ("options: [candidate, seal, testing, rc, rc-publish]", "args+=(--testing)",
               "python3 scripts/stable_farm_plan.py --os-base-sha \"${GITHUB_SHA}\"",
               "if: inputs.stage != 'testing'", "channel seal-testing",
-              "inputs.stage == 'testing' && 'development-multiarch' || 'release-control'",
+              "(inputs.stage == 'testing' || inputs.stage == 'rc-publish') && 'development-multiarch' || 'release-control'",
               'if [[ "${{ inputs.testing_arm64 }}" != true ]]; then args+=(--only-amd64); fi'):
     require(value in stable_workflow, f"stable Testing line is missing {value!r}")
 require(stable_workflow.count("channel seal-stable") == 2 and stable_workflow.count("channel seal-testing") == 2,
         "Stable seals and Testing publications must stay separate jobs")
+# A release candidate (R10) is built (stage=rc) and published to the rc channel
+# (stage=rc-publish) in separate dispatches, amd64 only unless asked.
+require(stable_workflow.count("channel seal-rc") == 2
+        and stable_workflow.count("needs: plan\n    if: inputs.stage == 'rc-publish'") == 2
+        and 'if [[ "${{ inputs.stage }}" == seal || "${{ inputs.stage }}" == rc-publish ]]; then' in stable_workflow
+        and 'if [[ "${{ inputs.stage }}" == rc || "${{ inputs.stage }}" == rc-publish ]]; then' in stable_workflow,
+        "release candidates must be built, gated and published in their own stages")
 testing_workflow = read(".github/workflows/testing.yml")
 require("gh workflow run stable.yml" in testing_workflow and "-f stage=testing" in testing_workflow
-        and "vars.TESTING_CHANNEL_ENABLED == 'true'" in testing_workflow and "stage=seal" not in testing_workflow and "stage=candidate" not in testing_workflow,
+        and "vars.TESTING_CHANNEL_ENABLED == 'true'" in testing_workflow and "stage=seal" not in testing_workflow and "stage=rc" not in testing_workflow and "stage=candidate" not in testing_workflow,
         "testing.yml may only dispatch the opt-in Testing stage")
 require('-f testing_arm64="${ARM64}"' in testing_workflow and "ARM64: ${{ inputs.arm64 == true }}" in testing_workflow,
         "the Testing nightly must stay amd64 only unless a manual run asks for arm64")
@@ -640,6 +643,11 @@ for role in ("coordinator", "artifact-writer", "pin-writer", "channel-writer",
              "retention-download-deleter", "retention-state-writer",
              "broker-smoke", "download-smoke"):
     require(role in broker, f"credential broker lacks {role}")
+# The log step may not fail its job, so a role that cannot write the log goes
+# unnoticed: from 2026-11-15 to 2026-12-21 every upload was refused.
+channel_role = broker[broker.index('"channel-writer": {'):broker.index('"download-writer": {')]
+require("/releases/devel.notes.json`" in channel_role,
+        "the channel-writer role cannot write the Development release-notes log")
 require("GITHUB_REPOSITORY_ID" in broker and "ref_protected" in broker,
         "credential broker is not bound to protected main")
 

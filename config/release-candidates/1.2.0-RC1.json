@@ -1,0 +1,33 @@
+{
+  "schema_version": "freesense.release-lock/v1",
+  "release": "1.2.0",
+  "product_version": "1.2.0-RC1",
+  "package_train": "1.2",
+  "sealed": true,
+  "source_sha": "b36bae7c8ff261025f77459d7267aa0ca310a8af",
+  "system_ports_sha": "52a9f595a28f1b5d8b92a057b3b4b20487f9c68c",
+  "packages_sha": "d8672c63001efebd185eb87e9ff0840d950f2e57",
+  "freebsd_source_sha": "29168dee2841498902c0632be6ef0914b791fe28",
+  "freebsd_ports_sha": "c946dc2f5030b5e922bc3e2ed78f42b9575244bb",
+  "freebsd_osversion": 1600033,
+  "jail_object": "inputs/sha256/d584ce3ff29db332ded37feb3ba817a7879ea7ba2190f732cfaee146e29f8207",
+  "worker_image_sha256": "cae9d11c7a65ed003f6ed18dcd05983fb823201e4aac56a2ab76b709a09ab02e",
+  "worker_tools_sha256": "22db6b952477314296041eafce7aa90b67323df5c2cc206ef5a41c5d410594e5",
+  "arm64": {
+    "jail_object": "inputs/sha256/70b664d594b9fe86e30c2251ce76c461f5bee0cd141a703f5b5d5af8e8fc9c4b"
+  },
+  "notes": [
+    {
+      "type": "other",
+      "title": "First release candidate of FreeSense 1.2. For testing: export a configuration backup and keep console access before updating."
+    },
+    {
+      "type": "other",
+      "title": "There is no way back to Stable 1.1 through the update page. On ZFS, the boot environment made before the update restores 1.1."
+    },
+    {
+      "type": "other",
+      "title": "amd64 only for now."
+    }
+  ]
+}

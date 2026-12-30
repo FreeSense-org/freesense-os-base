@@ -766,7 +766,12 @@ def plan_retention(
                 else:
                     stable_rolling[kind].append(entry)
             elif train == development_train:
-                devel[kind].append(entry)
+                # Release candidates share the train with Development until it
+                # becomes Stable.
+                if identity in (lock_systems if kind == "system" else lock_packages):
+                    protected_prefixes.add(entry["prefix"])
+                else:
+                    devel[kind].append(entry)
             elif frozen(train):
                 protected_prefixes.add(entry["prefix"])
             else:
@@ -1075,6 +1080,7 @@ def plan_retention(
             "stable": "keep forever",
             "development_completed_per_component": keep_devel,
             "stable_train": "released builds forever; Testing and unreleased builds like Development",
+            "release_candidates": "keep builds of locked candidates",
             "mirrors_per_architecture": keep_mirrors,
             "completed_candidate_age_hours": int(
                 completed_grace.total_seconds() // 3600
@@ -1278,7 +1284,7 @@ def withdrawn_releases(config: Path) -> set[str]:
 
 
 def release_locks(config: Path) -> list[dict[str, Any]]:
-    """Every release lock that is not withdrawn."""
+    """Every release lock that is not withdrawn, and every release candidate lock."""
     withdrawn = withdrawn_releases(config)
     locks = []
     for path in sorted((config / "releases").glob("*.json")):
@@ -1287,6 +1293,12 @@ def release_locks(config: Path) -> list[dict[str, Any]]:
         lock = load_json(path)
         if not isinstance(lock, dict) or lock.get("release") != path.stem:
             fail(f"release lock {path.name} does not name its own release")
+        locks.append(lock)
+    # A release candidate waits for its upgrade test before any channel names it.
+    for path in sorted((config / "release-candidates").glob("*.json")):
+        lock = load_json(path)
+        if not isinstance(lock, dict) or lock.get("product_version") != path.stem:
+            fail(f"candidate lock {path.name} does not name its own release candidate")
         locks.append(lock)
     return locks
 

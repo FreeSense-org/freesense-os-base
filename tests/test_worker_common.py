@@ -42,6 +42,7 @@ class WorkerVersionValidationTests(unittest.TestCase):
         for version, train in (
             ("1.0.5-RELEASE", "1.0"),
             ("1.1.0-DEVELOPMENT", "1.1"),
+            ("1.2.0-RC1", "1.2"),
         ):
             with self.subTest(version=version):
                 result = self.validate(version, train)

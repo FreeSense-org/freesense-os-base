@@ -56,6 +56,12 @@ not called, because the broker issues `mirror-writer` only to a directly dispatc
 records each plan object, fingerprint and ports commit with `scripts/pin_mirrors.py`, and opens the
 `automation/freebsd-mirror` pull request with auto-merge. With every mirror pinned it exits at once.
 
+The pin, mirror and source-archive pull requests are opened with the token of a GitHub App, because
+GitHub holds the CI of pull requests opened with the workflow token until a person approves it. The
+App needs only Contents and Pull requests (read and write) and is installed on this repository alone.
+Its client ID is the repository variable `AUTOMATION_APP_CLIENT_ID`; its key is the secret
+`AUTOMATION_APP_PRIVATE_KEY` in the `pin` environment. Without them those jobs fail at the token step.
+
 Development and Stable do not share a plan. A plan lists the ports the FreeSense sources build, and
 those differ by branch: `main` carries packages and overlays that `RELENG_1_1` does not (and the other
 way round), so a Development plan names ports Stable cannot build and misses Stable's overlays. The

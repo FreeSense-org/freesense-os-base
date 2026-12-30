@@ -1,0 +1,57 @@
+{
+  "schema_version": "freesense.release-lock/v1",
+  "release": "1.2.0",
+  "product_version": "1.2.0-RC3",
+  "package_train": "1.2",
+  "sealed": true,
+  "source_sha": "4e1386df90f290cf8ace87c1ebac8d383c90266b",
+  "system_ports_sha": "5033c7ae5423ac7d68a68e3a3f708fb06c566720",
+  "packages_sha": "a5dc5f16d96eb7406b03d60c6447c2f987f5d286",
+  "freebsd_source_sha": "29168dee2841498902c0632be6ef0914b791fe28",
+  "freebsd_ports_sha": "c946dc2f5030b5e922bc3e2ed78f42b9575244bb",
+  "freebsd_osversion": 1600033,
+  "jail_object": "inputs/sha256/d584ce3ff29db332ded37feb3ba817a7879ea7ba2190f732cfaee146e29f8207",
+  "worker_image_sha256": "cae9d11c7a65ed003f6ed18dcd05983fb823201e4aac56a2ab76b709a09ab02e",
+  "worker_tools_sha256": "22db6b952477314296041eafce7aa90b67323df5c2cc206ef5a41c5d410594e5",
+  "arm64": {
+    "jail_object": "inputs/sha256/70b664d594b9fe86e30c2251ce76c461f5bee0cd141a703f5b5d5af8e8fc9c4b"
+  },
+  "notes": [
+    {
+      "type": "other",
+      "title": "Replaces 1.2.0-RC2."
+    },
+    {
+      "type": "security",
+      "title": "Threat Shield: its firewall rules stay active after a package update, and firewalls that lost them get them back. Check after updating that its rules are running."
+    },
+    {
+      "type": "ui",
+      "title": "Threat Shield: saving shows each step and no longer restarts DNS without need."
+    },
+    {
+      "type": "fix",
+      "title": "Refreshing the Command Prompt page no longer runs the last command again."
+    },
+    {
+      "type": "fix",
+      "title": "Fleet: a busy disk no longer fails the check of a firewall."
+    },
+    {
+      "type": "fix",
+      "title": "Updates on ZFS: the original boot environment can be deleted again."
+    },
+    {
+      "type": "other",
+      "title": "For testing: export a configuration backup and keep console access before updating."
+    },
+    {
+      "type": "other",
+      "title": "There is no way back to Stable 1.1 through the update page. On ZFS, the boot environment made before the update restores 1.1."
+    },
+    {
+      "type": "other",
+      "title": "amd64 only for now."
+    }
+  ]
+}

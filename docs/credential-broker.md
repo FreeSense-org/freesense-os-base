@@ -96,6 +96,13 @@ grant `GetObject`, `HeadObject` and `PutObject` only.
 the only 2.0 role with `DeleteObjects`: the renewal deletes the sets older than the newest three, and only below
 `pin/freebsd-16-amd64/sets/` (the script refuses any other key); it cannot reach `v2/`, `v1/` or the downloads bucket.
 
+`v2-farm-stager` lets the 2.0 package farm stage each package the moment poudriere finishes it, so a run that stops loses
+nothing. Only the `farm` job of `v2-pin.yml` in `freesense-builder` (main, `workflow_dispatch`, environment `stage-2.0`) gets it,
+and only on a self-hosted runner. It is the one 2.0 role a self-hosted runner can hold, so it can do little: `HeadObject`,
+`ListObjectsV2` and `PutObject` below `pin/freebsd-16-amd64/staging/`, in `freesense-pkg2`. It cannot delete or replace a
+pointer, and nothing a build or a device reads lives there: they read only farms that the GitHub-hosted signing job signed
+after checking each staged package against the sum the farm recorded.
+
 ### The 2.0 roles from the builder repository
 
 Every `v2-*` role is also issued to `FreeSense-org/freesense-builder` (repository id `1485009300`, subject

@@ -10,6 +10,9 @@ With --testing it plans the rolling Testing line instead (docs/release-policy.md
 the heads of the train's RELENG maintenance branches, versioned as the next
 patch after the newest lock, built as a Development build of that version.
 
+A release candidate (--release 1.2.0-RC1) is planned the same way from its own
+lock in config/release-candidates/.
+
 A lock ships amd64 and, when it carries an arm64 block, arm64 as well. The two
 architectures are planned independently; amd64 keeps its output names and
 arm64's carry an `arm64_` prefix, so a workflow can publish one without the
@@ -55,6 +58,8 @@ def run_plan(kind: str, release: str, os_base_sha: str, build_host: str, archite
 # same pin (its host can differ, and with it the pin id), and it lags behind.
 SEED_CHANNELS = ("stable", "devel")
 TESTING_SEED_CHANNELS = ("testing", "stable", "devel")
+# A release candidate shares its train with Development.
+CANDIDATE_SEED_CHANNELS = ("rc", "devel")
 
 
 def stable_seed(manifest: str, component: str, planned: dict, channels=SEED_CHANNELS) -> str:
@@ -68,7 +73,8 @@ def stable_seed(manifest: str, component: str, planned: dict, channels=SEED_CHAN
 def resolve_target(policy: dict, release: str, os_base_sha: str, build_host: str, architecture: str,
                    testing_inputs: Path | None = None) -> dict:
     manifest = policy["public_base_url"] + "/" + manifest_name(target(policy, architecture), legacy=False)
-    seeds = TESTING_SEED_CHANNELS if testing_inputs else SEED_CHANNELS
+    seeds = (TESTING_SEED_CHANNELS if testing_inputs
+             else CANDIDATE_SEED_CHANNELS if release_lock.CANDIDATE.fullmatch(release) else SEED_CHANNELS)
     system = run_plan("system", release, os_base_sha, build_host, architecture, testing_inputs=testing_inputs)
     # A System or Optional build seeds its unchanged packages from the
     # published repository of the same FreeBSD pin.
@@ -84,7 +90,8 @@ def resolve_target(policy: dict, release: str, os_base_sha: str, build_host: str
 
 def resolve(release: str, os_base_sha: str, build_host: str, architectures: list[str] | None = None) -> dict:
     policy = load_policy(ROOT / "config/build-policy.json")
-    lock = release_lock.load(ROOT, policy, release)
+    lock = (release_lock.load_candidate(ROOT, policy, release) if release_lock.CANDIDATE.fullmatch(release)
+            else release_lock.load(ROOT, policy, release))
     wanted = architectures or release_lock.targets(lock)
     shipped = release_lock.targets(lock)
     if "amd64" not in wanted or any(name not in shipped for name in wanted):
@@ -164,7 +171,7 @@ def outputs(plan: dict) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--os-base-sha", required=True)
-    parser.add_argument("--release", help="sealed release lock (not with --testing)")
+    parser.add_argument("--release", help="sealed release lock or release candidate, 1.2.0-RC1 (not with --testing)")
     parser.add_argument("--testing", action="store_true", help="plan the rolling Testing line from RELENG heads")
     parser.add_argument("--build-host", choices=BUILD_HOSTS, default="dedicated")
     parser.add_argument("--only-amd64", action="store_true", help="plan amd64 even if the lock ships arm64")
